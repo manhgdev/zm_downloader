@@ -15,10 +15,17 @@ if command -v sha256sum >/dev/null; then
 else
   echo "$sha  $archive" | shasum -a 256 -c -
 fi
+mkdir -p "$HOME/.cargo/bin"
 case "$archive" in
+  *-windows-msvc.zip)
+    # Git Bash on hosted Windows runners does not ship unzip.
+    python -m zipfile -e "$archive" .
+    cp cargo-tauri.exe "$HOME/.cargo/bin/"
+    ;;
   *.zip) unzip -q "$archive" ;;
   *.tgz) tar -xzf "$archive" ;;
 esac
-mkdir -p "$HOME/.cargo/bin"
-install -m 755 cargo-tauri* "$HOME/.cargo/bin/"
+if [[ "$RUNNER_OS" != Windows ]]; then
+  install -m 755 cargo-tauri "$HOME/.cargo/bin/"
+fi
 cargo tauri --version
