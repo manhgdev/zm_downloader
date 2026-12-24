@@ -43,7 +43,7 @@ jobs:
           ditto "../../target/universal-apple-darwin/release/bundle/macos/$app" "$RUNNER_TEMP/image/$app"
           cd "$RUNNER_TEMP/image"
           test -s "$app/Contents/Resources/web/index.html"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/zm-shell"
+          lipo "$app/Contents/MacOS/zm-shell" -verify_arch arm64 x86_64
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
           ln -s /Applications Applications
@@ -135,7 +135,7 @@ jobs:
           unzip -q "$ipa" -d "$RUNNER_TEMP/ipa"
           cd "$RUNNER_TEMP/ipa/Payload"
           exe=$(plutil -extract CFBundleExecutable raw ./*.app/Info.plist)
-          lipo -verify_arch arm64 ./*.app/"$exe"
+          lipo ./*.app/"$exe" -verify_arch arm64
       - uses: actions/upload-artifact@v7
         with:
           name: ZM-Downloader-iOS-arm64-unsigned
