@@ -78,7 +78,20 @@ cargo run --locked --release -p zm-shell    # app desktop (WebView), Real
 cargo run --locked --release -p zm-server   # web: http://127.0.0.1:8080 — bấm "Xem thử • Dùng bản thật"
 ```
 
-Đóng gói: `./scripts/dist.sh` → `dist/macos/ZM Universal Downloader.app`, `dist/bin/zm-shell` (mặc định không DMG; thêm `--dmg` hoặc `WITH_DMG=1` nếu cần). Mobile: `cargo tauri android init` / `ios init` (chưa thử thiết bị).
+Đóng gói: `./scripts/dist.sh` → `dist/macos/ZM Universal Downloader.app`, `dist/bin/zm-shell` (mặc định không DMG; thêm `--dmg` hoặc `WITH_DMG=1` nếu cần).
+
+### Lấy bộ cài từ CI
+
+Mở [Build apps](https://github.com/manhgdev/zm_downloader/actions/workflows/ci.yml), chọn lượt chạy của commit cần dùng và tải gói trong **Artifacts**. Mỗi lần push, pull request hoặc chạy thủ công đều tạo bốn job độc lập. Giải nén ZIP của GitHub trước khi dùng.
+
+| Nền tảng | Gói | Lưu ý |
+| --- | --- | --- |
+| macOS | DMG Universal | Apple Silicon và Intel, ký ad hoc, chưa notarize |
+| Windows | EXE cài đặt NSIS | x64, chưa ký Authenticode |
+| Android | APK ARM64 | Bản release ký bằng khóa thử mới mỗi lượt. Không cài đè được bản dùng khóa khác. Gỡ app có thể xóa dữ liệu, hãy sao lưu trước. |
+| iOS | IPA ARM64 | Dành cho iPhone, chưa ký. Cần ký với chứng chỉ và provisioning profile phù hợp cho `app.zmdownloader.shell` trước khi cài. |
+
+Các lệnh đóng gói và kiểm tra nằm trong [ci.yml](.github/workflows/ci.yml). Android cần cấu hình [network_security_config.xml](apps/shell/network_security_config.xml) cho WebView truy cập máy chủ nội bộ ở `127.0.0.1`. CI áp dụng cấu hình sau khi tạo dự án Android. Thư mục `apps/shell/gen` do Tauri tạo, không đưa vào Git.
 
 | Phần | Vai trò |
 | --- | --- |
