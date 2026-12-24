@@ -1474,11 +1474,11 @@
       <div class="card"><b style="font-size:15px">${t('Release highlights', 'Điểm mới trong phiên bản')} ${v}</b><hr class="rule">${notes.map((n) => `<div style="display:flex;align-items:center;gap:8px;padding:5px 0;font-size:12.5px">${I.greenCheck(13)} <span style="flex:1">${n}</span></div>`).join('')}</div></div>`;
   }
 
-  // Result of the last update check (the server reads the operator's feed, ZM_UPDATE_URL).
+  // Result of the last update check (the server reads the latest GitHub Release, or ZM_UPDATE_URL if set).
   function upText() {
     const u = S.upInfo;
     if (u && u.error) return t('Could not check for updates right now.', 'Hiện chưa kiểm tra được cập nhật.');
-    if (u && u.configured === false) return t('No update source is configured (set ZM_UPDATE_URL).', 'Chưa cấu hình nguồn cập nhật (đặt ZM_UPDATE_URL).');
+    if (u && u.configured === false) return t('Update checks are turned off on this server (ZM_UPDATE_URL=off).', 'Máy chủ đã tắt kiểm tra cập nhật (ZM_UPDATE_URL=off).');
     if (u && u.newer) return `${t('New version available', 'Có phiên bản mới')}: v${u.latest}${u.notes ? ' • ' + u.notes : ''}`;
     if (S.upChecked) return t('Checked just now • You are on the latest release.', 'Vừa kiểm tra xong • Bạn đang dùng phiên bản mới nhất.');
     return inApp() ? t('Up to date • Native build.', 'Phiên bản hiện tại là bản ổn định mới nhất.') : t('Up to date • Web build.', 'Phiên bản hiện tại là bản ổn định mới nhất.');

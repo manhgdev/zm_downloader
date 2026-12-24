@@ -184,7 +184,8 @@ pub async fn health(State(store): State<Shared>) -> Json<Value> {
     }))
 }
 
-/// Compares the running version with the operator's release feed (`ZM_UPDATE_URL`).
+/// Compares the running version with the latest GitHub Release (or the
+/// operator's custom feed in `ZM_UPDATE_URL`).
 pub async fn update(State(store): State<Shared>) -> Response {
     let current = env!("CARGO_PKG_VERSION");
     let Some(feed) = store.cfg.update_url.as_deref() else {
@@ -203,23 +204,38 @@ pub async fn update(State(store): State<Shared>) -> Response {
     .await;
     match fetched {
         Ok(v) => {
-            let latest = v["version"]
-                .as_str()
-                .unwrap_or_default()
-                .trim_start_matches('v');
-            let page = v["url"].as_str().filter(|u| u.starts_with("https://"));
+            let (latest, page, notes) = release_info(&v);
+            if latest.is_empty() {
+                return err(StatusCode::BAD_GATEWAY, "UPDATE_FEED");
+            }
             Json(json!({
                 "configured": true,
                 "current": current,
                 "latest": latest,
                 "newer": newer(latest, current),
                 "url": page,
-                "notes": v["notes"].as_str().map(|n| n.chars().take(400).collect::<String>()),
+                "notes": notes.map(|n| n.trim().chars().take(400).collect::<String>()),
             }))
             .into_response()
         }
         Err(code) => err(StatusCode::BAD_GATEWAY, code),
     }
+}
+
+/// `(version, release page, notes)` from a GitHub Release (`tag_name`,
+/// `html_url`, `body`) or a custom feed (`version`, `url`, `notes`).
+fn release_info(v: &Value) -> (&str, Option<&str>, Option<&str>) {
+    let github = v["tag_name"].is_string();
+    let pick = |gh: &str, feed: &str| if github { &v[gh] } else { &v[feed] };
+    let latest = pick("tag_name", "version")
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .trim_start_matches('v');
+    let page = pick("html_url", "url")
+        .as_str()
+        .filter(|u| u.starts_with("https://"));
+    (latest, page, pick("body", "notes").as_str())
 }
 
 fn newer(latest: &str, current: &str) -> bool {
@@ -977,7 +993,8 @@ pub async fn provider_test(
 
 #[cfg(test)]
 mod tests {
-    use super::{Span, newer, span};
+    use super::{Span, newer, release_info, span};
+    use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]
@@ -1224,5 +1241,21 @@ mod tests {
         assert!(newer("1.0", "0.2.0"));
         assert!(!newer("0.2.0", "0.2.0"));
         assert!(!newer("", "0.2.0"));
+    }
+
+    #[test]
+    fn reads_github_release_and_custom_feed() {
+        let gh = json!({
+            "tag_name": "v0.3.1",
+            "url": "https://api.github.com/repos/manhgdev/zm_downloader/releases/1",
+            "html_url": "https://github.com/manhgdev/zm_downloader/releases/tag/v0.3.1",
+            "body": "Fixes",
+        });
+        assert_eq!(
+            release_info(&gh),
+            ("0.3.1", Some("https://github.com/manhgdev/zm_downloader/releases/tag/v0.3.1"), Some("Fixes"))
+        );
+        let feed = json!({ "version": "v1.0.0", "url": "https://example.com/dl", "notes": "N" });
+        assert_eq!(release_info(&feed), ("1.0.0", Some("https://example.com/dl"), Some("N")));
     }
 }

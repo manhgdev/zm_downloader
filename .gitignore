@@ -4,3 +4,8 @@
 /dist
 ZM_Green_UI_Complete_V3/
 /apps/shell/gen
+
+# Local edit backups
+*.bk1
+*.bk2
+*.bk3

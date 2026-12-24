@@ -21,7 +21,8 @@ pub struct Config {
     pub max_bytes: u64,
     /// Total bytes the server may hold for all visitors; new jobs are refused (`DISK`) beyond it.
     pub max_total: Option<u64>,
-    /// Optional JSON feed (`{"version","url","notes"}`) the update check reads.
+    /// Feed the update check reads: the project's latest GitHub Release by
+    /// default, or a custom JSON feed (`{"version","url","notes"}`).
     pub update_url: Option<String>,
     /// How long finished jobs and their files stay on disk. `None` keeps them
     /// until the user removes them.
@@ -43,11 +44,23 @@ fn var<T: std::str::FromStr>(name: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
+/// Latest published (non-draft, non-prerelease) GitHub Release of this app.
+pub const RELEASES_URL: &str = "https://api.github.com/repos/manhgdev/zm_downloader/releases/latest";
+
+/// `ZM_UPDATE_URL` unset → GitHub Releases; `off`/`none`/`0` → disabled;
+/// any other value must be an `https://` feed.
 fn update_url() -> Option<String> {
-    std::env::var("ZM_UPDATE_URL")
-        .ok()
-        .map(|u| u.trim().to_owned())
-        .filter(|u| u.starts_with("https://"))
+    match std::env::var("ZM_UPDATE_URL") {
+        Err(_) => Some(RELEASES_URL.to_owned()),
+        Ok(u) => {
+            let u = u.trim();
+            match u.to_ascii_lowercase().as_str() {
+                "" => Some(RELEASES_URL.to_owned()),
+                "off" | "none" | "0" | "false" => None,
+                _ => Some(u.to_owned()).filter(|u| u.starts_with("https://")),
+            }
+        }
+    }
 }
 
 impl Config {
