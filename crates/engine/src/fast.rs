@@ -527,7 +527,7 @@ pub(crate) mod testing {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub(crate) enum Mode {
         /// Honours `Range`.
         Ranges,

@@ -472,7 +472,7 @@ async fn download(
     if total.is_some_and(|n| n > MAX) {
         return Err("LIMIT");
     }
-    let (mut file, path) = temporary(dir.clone()).await?;
+    let (mut file, mut path) = temporary(dir.clone()).await?;
     let mut bytes = 0;
     let mut stream = Some(response);
     if let Some(first) = stream.as_ref()
@@ -495,6 +495,10 @@ async fn download(
             Ok(()) => bytes = size,
             // The server ignores byte ranges after all: start over, one stream.
             Err("RANGE") => {
+                // Windows seek_write moves the shared file cursor. Cancelled
+                // blocking writes can also finish after try_join! returns.
+                // Isolate the retry from every handle to the abandoned file.
+                (file, path) = temporary(dir.clone()).await?;
                 prefix.clear();
                 tx.send_replace((0, total));
                 let (again, _) = open(url.clone(), context, selected.is_some(), local_test).await?;
@@ -798,7 +802,9 @@ mod tests {
             let path = download(url, dir.path().into(), tx, true, None, "Auto")
                 .await
                 .unwrap();
-            assert!(std::fs::read(path).unwrap() == *body, "mode {}", mode as u8);
+            let saved = std::fs::read(path).unwrap();
+            assert_eq!(saved.len(), body.len(), "length for {mode:?}");
+            assert!(saved == *body, "content for {mode:?}");
             assert_eq!(rx.borrow().0, body.len() as u64);
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         }
