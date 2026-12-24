@@ -142,3 +142,43 @@ jobs:
           path: dist/*.ipa
           if-no-files-found: error
           compression-level: 0
+
+  publish:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.deleted
+    needs: [desktop, android, ios]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check release version
+        run: |
+          version=$(jq -er '.version' apps/shell/tauri.conf.json)
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF_NAME" == "v$version" ]] || {
+            echo "::error::Expected a release tag matching app version v$version"
+            exit 1
+          }
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ZM-Downloader-*
+          merge-multiple: true
+          path: dist
+      - name: Verify packages and publish
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=(
+            ZM-Downloader-Android-arm64-test.apk
+            ZM-Downloader-Windows-x64-setup.exe
+            ZM-Downloader-iOS-arm64-unsigned.ipa
+            ZM-Downloader-macOS-universal.dmg
+          )
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "ZM Universal Downloader $GITHUB_REF_NAME" \
+            --notes-file ../.github/release-notes.md "${files[@]}" SHA256SUMS.txt

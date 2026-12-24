@@ -80,6 +80,12 @@ cargo run --locked --release -p zm-server   # web: http://127.0.0.1:8080 — b�
 
 Đóng gói: `./scripts/dist.sh` → `dist/macos/ZM Universal Downloader.app`, `dist/bin/zm-shell` (mặc định không DMG; thêm `--dmg` hoặc `WITH_DMG=1` nếu cần).
 
+### Tải bộ cài
+
+Mở [GitHub Releases](https://github.com/manhgdev/zm_downloader/releases/latest) và chọn bộ cài trong **Assets**. Mỗi bản có kèm `SHA256SUMS.txt`.
+
+Để xuất bản phiên bản mới, cập nhật phiên bản ứng dụng, commit và push tag dạng `vX.Y.Z` khớp với `version` trong `apps/shell/tauri.conf.json`. CI chỉ tạo Release khi cả bốn gói đã build thành công. Push nhánh thông thường chỉ tạo Artifacts.
+
 ### Lấy bộ cài từ CI
 
 Mở [Build apps](https://github.com/manhgdev/zm_downloader/actions/workflows/ci.yml), chọn lượt chạy của commit cần dùng và tải gói trong **Artifacts**. Mỗi lần push, pull request hoặc chạy thủ công đều tạo bốn job độc lập. Giải nén ZIP của GitHub trước khi dùng.
