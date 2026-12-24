@@ -1,0 +1,49 @@
+{
+ "code": 200,
+ "msg": "",
+ "data": {
+  "stream_domain": [
+   "http://web-disp.titan.mgtv.com",
+   "http://web-disp1.titan.mgtv.com",
+   "http://web-disp2.titan.mgtv.com"
+  ],
+  "stream": [
+   {
+    "name": "标清",
+    "def": "1",
+    "scale": "16:9",
+    "filebitrate": "362",
+    "videoFormat": "H264",
+    "audioFormat": "AAC",
+    "url": "/atcl?pm2=S0"
+   },
+   {
+    "name": "高清",
+    "def": "2",
+    "scale": "16:9",
+    "filebitrate": "526",
+    "videoFormat": "H264",
+    "audioFormat": "AAC",
+    "url": "/atcl?pm2=S1"
+   },
+   {
+    "name": "超清",
+    "def": "3",
+    "scale": "16:9",
+    "filebitrate": "890",
+    "videoFormat": "H264",
+    "audioFormat": "AAC",
+    "url": "/atcl?pm2=S2"
+   },
+   {
+    "name": "蓝光",
+    "def": "4",
+    "scale": "16:9",
+    "filebitrate": "1572",
+    "videoFormat": "H264",
+    "audioFormat": "AAC",
+    "url": ""
+   }
+  ]
+ }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "zm-shell"
+version = "0.2.0"
+edition = "2024"
+description = "Desktop and mobile shell: wraps the shared web UI (apps/web) in a native WebView and runs the zm-engine behind it."
+
+[lib]
+name = "zm_shell"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "zm-shell"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+zm-server = { path = "../server" }
+tokio = { version = "1", features = ["net"] }

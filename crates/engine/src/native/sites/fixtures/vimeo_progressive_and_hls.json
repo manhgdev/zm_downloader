@@ -1,0 +1,40 @@
+{
+ "view": 1,
+ "video": {
+  "id": 124319825,
+  "title": "CAT",
+  "duration": 4,
+  "width": 1280,
+  "height": 720,
+  "thumbnail_url": "https://i.vimeocdn.com/video/513995686-b9c8fcd8363fb58c22461b57dd4aff4c254e07c9e5aacf8fd93d10c012548507-d"
+ },
+ "request": {
+  "files": {
+   "progressive": [
+    {
+     "url": "https://vod-progressive-ak.vimeocdn.com/vimeo-prod-skyfire-std-us/01/4863/4/124319825/354044195.mp4",
+     "height": 720,
+     "width": 1280,
+     "quality": "720p"
+    },
+    {
+     "url": "https://vod-progressive-ak.vimeocdn.com/vimeo-prod-skyfire-std-us/01/4863/4/124319825/354044197.mp4",
+     "height": 360,
+     "width": 640,
+     "quality": "360p"
+    }
+   ],
+   "hls": {
+    "default_cdn": "akfire_interconnect_quic",
+    "cdns": {
+     "akfire_interconnect_quic": {
+      "url": "https://vod-adaptive-ak.vimeocdn.com/f149f5d3-b978-4dd2-916e-cd986ac568c5/v2/playlist/av/primary/prot/cHI9NTQw/playlist.m3u8?locale=none&omit=opus&pathsig=x&pr=540&r=dXM%3D&rh=29yqUF&sf=fmp4"
+     },
+     "fastly_skyfire": {
+      "url": "https://skyfire.vimeocdn.com/1797568066-0xe2d375cfbad5090148178e8eddd98f63bf81b57b/f149f5d3-b978-4dd2-916e-cd986ac568c5/v2/playlist/av/primary/prot/cHI9NTQw/playlist.m3u8?locale=none&omit=opus&pathsig=x&pr=540&r=dXM%3D&rh=29yqUF&sf=fmp4"
+     }
+    }
+   }
+  }
+ }
+}

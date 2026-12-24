@@ -1,0 +1,4 @@
+[workspace]
+resolver = "3"
+members = ["apps/server", "apps/shell", "crates/core", "crates/engine"]
+default-members = ["apps/shell"]

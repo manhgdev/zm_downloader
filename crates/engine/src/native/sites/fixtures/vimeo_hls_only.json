@@ -1,0 +1,27 @@
+{
+ "view": 1,
+ "video": {
+  "id": 22439234,
+  "title": "The Mountain",
+  "duration": 185,
+  "width": 1920,
+  "height": 1080,
+  "thumbnail_url": "https://i.vimeocdn.com/video/145027281-cf3e3e047a52e2210b26bbcf42fcde909a80a7dd023a757b95af01936d065ec0-d"
+ },
+ "request": {
+  "files": {
+   "progressive": [],
+   "hls": {
+    "default_cdn": "akfire_interconnect_quic",
+    "cdns": {
+     "akfire_interconnect_quic": {
+      "url": "https://vod-adaptive-ak.vimeocdn.com/d342534e-4aaa-4eee-bdd6-94430cb955d1/v2/playlist/av/primary/prot/cHI9NTQwJnFzcj0x/playlist.m3u8?locale=en&omit=opus&pathsig=x&pr=540&qsr=1&r=dXM%3D&rh=LGgW9&sf=fmp4"
+     },
+     "fastly_skyfire": {
+      "url": "https://skyfire.vimeocdn.com/1797568066-0x7843ef2321c3f89993eb141991b0395b9caa07de/d342534e-4aaa-4eee-bdd6-94430cb955d1/v2/playlist/av/primary/prot/cHI9NTQwJnFzcj0x/playlist.m3u8?locale=en&omit=opus&pathsig=x&pr=540&qsr=1&r=dXM%3D&rh=LGgW9&sf=fmp4"
+     }
+    }
+   }
+  }
+ }
+}

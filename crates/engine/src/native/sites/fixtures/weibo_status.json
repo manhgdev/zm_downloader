@@ -1,0 +1,87 @@
+{
+ "idstr": "4797700463137878",
+ "mblogid": "LEZDodaiW",
+ "text_raw": "呃，稍微了解了一下靡烟miya，感觉这东西也太二了 http://t.cn/A6aerGsM ​​​",
+ "user": {
+  "screen_name": "君子爱财陈平安"
+ },
+ "page_info": {
+  "object_type": "video",
+  "page_pic": "https://wx4.sinaimg.cn/large/e8c76759ly1h4rdcpdykkj21hc0u040u.jpg",
+  "page_title": "君子爱财陈平安的微博视频",
+  "media_info": {
+   "name": "君子爱财陈平安的微博视频",
+   "kol_title": "呃，稍微了解了一下靡烟miya，感觉这东西也太二了",
+   "next_title": "呃，稍微了解了一下靡烟miya，感觉这东西也太二了",
+   "duration": 76,
+   "mp4_720p_mp4": "http://f.video.weibocdn.com/o0/J5XD2k2Clx07Y4LTW0Za01041200tEvh0E010.mp4?label=mp4_720p&template=1280x720.25.0&ori=0&ps=1CwnkDw1GXwCQx",
+   "mp4_hd_url": "http://f.video.weibocdn.com/o0/J5XD2k2Clx07Y4LTW0Za01041200tEvh0E010.mp4?label=mp4_720p&template=1280x720.25.0&ori=0&ps=1CwnkDw1GXwCQx",
+   "mp4_sd_url": "http://f.video.weibocdn.com/o0/J5XD2k2Clx07Y4LTW0Za01041200tEvh0E010.mp4?label=mp4_720p&template=1280x720.25.0&ori=0&ps=1CwnkDw1GXwCQx",
+   "stream_url": "http://f.video.weibocdn.com/o0/J5XD2k2Clx07Y4LTW0Za01041200tEvh0E010.mp4?label=mp4_720p&template=1280x720.25.0&ori=0&ps=1CwnkDw1GXwCQx",
+   "stream_url_hd": "http://f.video.weibocdn.com/o0/J5XD2k2Clx07Y4LTW0Za01041200tEvh0E010.mp4?label=mp4_720p&template=1280x720.25.0&ori=0&ps=1CwnkDw1GXwCQx",
+   "media_id": "4797699866951785",
+   "playback_list": [
+    {
+     "meta": {
+      "label": "mp4_1080p",
+      "quality_label": "1080p"
+     },
+     "play_info": {
+      "url": "https://f.video.weibocdn.com/o0/Y6ZzSTQylx07Y4LW5YZq01041200OT3F0E010.mp4?label=mp4_1080p&template=1920x1080.25.0&media_id=4797699866951785&tp=8x8A3El:YTkl0eM8&us=0&ori=1&bf=3&ot=h&lp=0000mBxim&ps=mZ6WB&uid=i1S88ee&ab=,8143-g0,8013-g0,7598-g0",
+      "height": 1080,
+      "width": 1920,
+      "mime": "video/mp4",
+      "type": 1,
+      "audio_codecs": "mp4a.40.5",
+      "video_codecs": "avc1.640032"
+     }
+    },
+    {
+     "meta": {
+      "label": "mp4_720p",
+      "quality_label": "720p"
+     },
+     "play_info": {
+      "url": "https://f.video.weibocdn.com/o0/J5XD2k2Clx07Y4LTW0Za01041200tEvh0E010.mp4?label=mp4_720p&template=1280x720.25.0&media_id=4797699866951785&tp=8x8A3El:YTkl0eM8&us=0&ori=1&bf=3&ot=h&lp=0000mBxim&ps=mZ6WB&uid=i1S88ee&ab=,8143-g0,8013-g0,7598-g0",
+      "height": 720,
+      "width": 1280,
+      "mime": "video/mp4",
+      "type": 1,
+      "audio_codecs": "mp4a.40.5",
+      "video_codecs": "avc1.64001f"
+     }
+    },
+    {
+     "meta": {
+      "label": "mp4_hd",
+      "quality_label": "480p"
+     },
+     "play_info": {
+      "url": "https://f.video.weibocdn.com/o0/J5XD2k2Clx07Y4LTW0Za01041200tEvh0E010.mp4?label=mp4_720p&template=1280x720.25.0&media_id=4797699866951785&tp=8x8A3El:YTkl0eM8&us=0&ori=1&bf=3&ot=h&lp=0000mBxim&ps=mZ6WB&uid=i1S88ee&ab=,8143-g0,8013-g0,7598-g0",
+      "height": 720,
+      "width": 1280,
+      "mime": "video/mp4",
+      "type": 1,
+      "audio_codecs": "mp4a.40.5",
+      "video_codecs": "avc1.64001f"
+     }
+    },
+    {
+     "meta": {
+      "label": "scrubber_hd",
+      "quality_label": null
+     },
+     "play_info": {
+      "url": "https://wx2.sinaimg.cn/large/e8c76759ly1h4rddfln5ej20qo460nae.jpg?media_id=4797699866951785&tp=8x8A3El:YTkl0eM8&us=0&ori=1&bf=3&ot=h&lp=0000mBxim&ps=mZ6WB&uid=i1S88ee&ab=,8143-g0,8013-g0,7598-g0",
+      "height": 180,
+      "width": 320,
+      "mime": "image/jpeg",
+      "type": 3,
+      "audio_codecs": null,
+      "video_codecs": null
+     }
+    }
+   ]
+  }
+ }
+}

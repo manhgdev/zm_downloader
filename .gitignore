@@ -1,0 +1,6 @@
+/target
+.DS_Store
+*.part
+/dist
+ZM_Green_UI_Complete_V3/
+/apps/shell/gen

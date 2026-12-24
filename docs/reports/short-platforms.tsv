@@ -1,0 +1,51 @@
+QUALITY	Auto
+SAMPLE_SECONDS	10
+NETWORK	Douyin	0
+CLIP	Douyin	VERIFICATION	0	480	https://www.douyin.com/video/6963263655114722595
+NETWORK	Bilibili	732411
+CLIP	Bilibili	DONE	731889	1152	https://www.bilibili.com/video/BV1VRaN6XEbx/
+NETWORK	Xiaohongshu	0
+CLIP	Xiaohongshu	ACCESS	0	728	https://www.xiaohongshu.com/discovery/item/674051740000000007027a15
+NETWORK	Kuaishou	905998
+CLIP	Kuaishou	DONE	903661	1630	https://v.kuaishou.com/Jv220ZUV
+NETWORK	Xigua Video	0
+CLIP	Xigua Video	PLAYER	0	635	https://www.ixigua.com/7328312088789844506
+NETWORK	Weibo	0
+CLIP	Weibo	ACCESS	0	1305	https://m.weibo.cn/status/4189191225395228
+NETWORK	Hongguo	0
+CLIP	Hongguo	VERIFICATION	0	466	https://hongguoduanju.com/player/7715133848593386521
+NETWORK	Youku	0
+CLIP	Youku	ACCESS	0	3154	https://v.youku.com/v_show/id_XMjc5MTk2MDc2MA==.html
+NETWORK	iQIYI	0
+CLIP	iQIYI	PLAYER	0	1134	https://www.iq.com/short/the-hidden-character-14wp1mtp1b0?lang=en_us
+NETWORK	YouTube	3001427
+CLIP	YouTube	DONE	2965720	1790	https://www.youtube.com/watch?v=ys_iaP5KNdg
+NETWORK	Huangguo	3354512
+CLIP	Huangguo	DONE	1669192	6360	https://huangguo.com/videos/sanliunanyoushengcun
+NETWORK	Facebook	522317
+CLIP	Facebook	DONE	521314	908	https://www.facebook.com/100033620354545/videos/106560053808006/
+NETWORK	TikTok	2801312
+CLIP	TikTok	DONE	2708271	2327	https://www.tiktok.com/@yeuphimzz/video/7237370304337628442
+NETWORK	Instagram	4621772
+CLIP	Instagram	DONE	4620314	1632	https://www.instagram.com/reel/Dg776qosmbU/
+NETWORK	Threads	2774272
+CLIP	Threads	DONE	2762733	1696	https://www.threads.com/@instagram/post/Dg784O2kuVE
+NETWORK	Vimeo	0
+CLIP	Vimeo	403	0	475	https://vimeo.com/460517297
+NETWORK	X	842012
+CLIP	X	DONE	827760	2643	https://x.com/historyinmemes/status/1790637656616943991
+NETWORK	Twitch	5135679
+CLIP	Twitch	DONE	5107245	2996	https://clips.twitch.tv/FaintLightGullWholeWheat
+NETWORK	SoundCloud	123774
+CLIP	SoundCloud	DONE	123249	2205	https://soundcloud.com/csgoost/ct-10-seconds-until-round-ends
+NETWORK	Dailymotion	2712840
+CLIP	Dailymotion	DONE	2598600	7702	https://www.dailymotion.com/video/x82yrc4
+NETWORK	Pinterest	2169219
+CLIP	Pinterest	DONE	2148284	1659	https://www.pinterest.com/pin/14073817580645581/
+NETWORK	Reddit	3002736
+CLIP	Reddit	DONE	2360232	2296	https://www.reddit.com/r/aww/comments/90bu6w/heat_index_was_110_degrees_so_we_offered_him_a/
+NETWORK	Telegram	328776
+CLIP	Telegram	DONE	316651	4151	https://t.me/AmitBhawaniOfficial/4892
+RANGE	YouTube	6	2816607	1110867196
+RANGE	YouTube	3	184820	79854894
+RANGE	TikTok	7	2801312	14909144

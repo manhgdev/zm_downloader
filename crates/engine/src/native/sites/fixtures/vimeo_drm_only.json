@@ -1,0 +1,34 @@
+{
+ "view": 1,
+ "video": {
+  "id": 76979871,
+  "title": "The New Vimeo Player (You Know, For Videos)",
+  "duration": 62,
+  "width": 1280,
+  "height": 720,
+  "thumbnail_url": "https://i.vimeocdn.com/video/452001751-8216e0571c251a09d7a8387550942d89f7f86f6398f8ed886e639b0dd50d3c90-d"
+ },
+ "request": {
+  "drm": {
+   "cdms": {
+    "fairplay": {},
+    "playready": {},
+    "widevine": {}
+   }
+  },
+  "files": {
+   "progressive": [],
+   "hls": {
+    "default_cdn": "akfire_interconnect_quic",
+    "cdns": {
+     "akfire_interconnect_quic": {
+      "url": "https://vod-adaptive-ak.vimeocdn.com/ccfaa6de-0af0-44cb-a61a-8ecebadb6ad1/v2/playlist/drm/cbcs,derivedv2,ccfaa6de-0af0-44cb-a61a-8ecebadb6ad1,ed7ebc7c3bb14eeb8770374ffbd7512b/av/primary/sub/170-de,171-es,140662-en,4678937-fr/playlist.m3u8?ext-subs=1&locale=en&omit=opus&pathsig=x&pssh=0&r=dXM%3D&rh=4Dvbcs&sf=fmp4"
+     },
+     "fastly_skyfire": {
+      "url": "https://skyfire.vimeocdn.com/1797568067-0x73cc404da99471834f457d961c1cad0db8033a1f/ccfaa6de-0af0-44cb-a61a-8ecebadb6ad1/v2/playlist/drm/cbcs,derivedv2,ccfaa6de-0af0-44cb-a61a-8ecebadb6ad1,ed7ebc7c3bb14eeb8770374ffbd7512b/av/primary/sub/170-de,171-es,140662-en,4678937-fr/playlist.m3u8?ext-subs=1&locale=en&omit=opus&pathsig=x&pssh=0&r=dXM%3D&rh=4Dvbcs&sf=fmp4"
+     }
+    }
+   }
+  }
+ }
+}

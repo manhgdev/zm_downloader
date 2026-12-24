@@ -1,0 +1,12 @@
+NATIVE_FIRST	YouTube	Discover + queue	2965720 bytes	0 provider calls
+NATIVE_FIRST	TikTok	Discover + queue	2708271 bytes	0 provider calls
+AUDIO	TikTok	DONE	96946	M4A	0 provider calls
+Queue • native NO_SOURCE • 1 mock Autolink POST • 1128375 bytes from public CDN
+Discover • native NO_SOURCE • 1 mock Autolink POST • 1128375 bytes from public CDN
+
+2026-12-16 • TikTok • live ZM Autolink, explicitly selected
+https://www.tiktok.com/@yeuphimzz/video/7237370304337628442
+1 POST /v1/social/autolink • 1440 ms • 3 formats
+GetChecked • reused response • 2801312 media bytes received • 2708271 bytes saved
+10.000 s MP4 • H.264 942×720 • AAC • full audio and video decode passed
+SHA-256 94861440507628a20b3fb1bb998305747a9c1d5315e8a41a27fc24b5ef04655e

@@ -1,0 +1,82 @@
+//! One UI for every platform: `apps/web` is the only interface. This shell
+//! starts the same `zm-server` on a loopback port the app alone knows and
+//! opens it in the system WebView, so the web, desktop and mobile apps cannot
+//! drift apart. The engine runs on the device, so nothing is uploaded.
+use std::path::PathBuf;
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use zm_server::{config::Config, router, serve_on};
+
+/// Finds the bundled `web` folder; falls back to the repository copy in dev.
+fn web_dir(app: &tauri::App) -> PathBuf {
+    let bundled = app.path().resource_dir().ok().map(|d| d.join("web"));
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web");
+    std::env::var("ZM_WEB_DIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(bundled)
+        .chain([repo.clone()])
+        .find(|p| p.join("index.html").is_file())
+        .unwrap_or(repo)
+}
+
+/// Finished files land here, in the user's Downloads folder when there is one.
+fn data_dir(app: &tauri::App) -> PathBuf {
+    let base = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .unwrap_or_else(|_| std::env::temp_dir());
+    base.join("ZM Universal Downloader")
+}
+
+/// Links that ask for a new window (watch a video, get an update) open in the user's own browser.
+#[cfg(desktop)]
+fn open_externally(url: &tauri::Url) {
+    if !matches!(url.scheme(), "http" | "https") {
+        return;
+    }
+    let url = url.as_str();
+    #[cfg(target_os = "macos")]
+    let child = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let child = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let child = std::process::Command::new("xdg-open").arg(url).spawn();
+    let _ = child;
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let cfg = Config::local(web_dir(app), data_dir(app));
+            // A stable port keeps the page's own storage (language) between launches; fall back to any free one.
+            let listener = tauri::async_runtime::block_on(async {
+                match tokio::net::TcpListener::bind(("127.0.0.1", 47831)).await {
+                    Ok(l) => Ok(l),
+                    Err(_) => tokio::net::TcpListener::bind(cfg.bind).await,
+                }
+            })?;
+            let port = listener.local_addr()?.port();
+            tauri::async_runtime::spawn(async move {
+                let _ = serve_on(listener, router(cfg), std::future::pending()).await;
+            });
+            let url = format!("http://127.0.0.1:{port}/").parse()?;
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
+                .title("ZM Universal Downloader");
+            #[cfg(desktop)]
+            let window = window
+                .inner_size(1280.0, 820.0)
+                .min_inner_size(360.0, 560.0)
+                .on_new_window(|url, _| {
+                    open_externally(&url);
+                    tauri::webview::NewWindowResponse::Deny
+                });
+            window.build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("failed to run the ZM shell");
+}
