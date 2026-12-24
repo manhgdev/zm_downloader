@@ -7,7 +7,8 @@ use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use zm_server::{config::Config, router, serve_on};
 
 /// Finds the bundled `web` folder; falls back to the repository copy in dev.
-fn web_dir(app: &tauri::App) -> PathBuf {
+#[cfg(desktop)]
+fn web_dir(app: &tauri::App) -> std::io::Result<PathBuf> {
     let bundled = app.path().resource_dir().ok().map(|d| d.join("web"));
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web");
     std::env::var("ZM_WEB_DIR")
@@ -16,7 +17,27 @@ fn web_dir(app: &tauri::App) -> PathBuf {
         .chain(bundled)
         .chain([repo.clone()])
         .find(|p| p.join("index.html").is_file())
-        .unwrap_or(repo)
+        .ok_or_else(|| std::io::Error::other("missing web/index.html"))
+}
+
+/// APK assets are not filesystem paths. Materialize the embedded frontend
+/// in private storage so ServeDir can serve it over the same origin as /api.
+#[cfg(mobile)]
+fn web_dir(app: &tauri::App) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let web = app.path().app_cache_dir()?.join("web");
+    let assets = app.asset_resolver();
+    for (key, _) in assets.iter() {
+        let path = web.join(key.trim_start_matches('/'));
+        let asset = assets
+            .get(key.into_owned())
+            .ok_or_else(|| std::io::Error::other("missing embedded asset"))?;
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(path, asset.bytes())?;
+    }
+    if !web.join("index.html").is_file() {
+        return Err("missing embedded frontend".into());
+    }
+    Ok(web)
 }
 
 /// Finished files land here, in the user's Downloads folder when there is one.
@@ -51,7 +72,7 @@ fn open_externally(url: &tauri::Url) {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            let cfg = Config::local(web_dir(app), data_dir(app));
+            let cfg = Config::local(web_dir(app)?, data_dir(app));
             // A stable port keeps the page's own storage (language) between launches; fall back to any free one.
             let listener = tauri::async_runtime::block_on(async {
                 match tokio::net::TcpListener::bind(("127.0.0.1", 47831)).await {

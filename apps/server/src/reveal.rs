@@ -110,6 +110,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn commands_never_go_through_a_shell() {
         let file = Path::new("/data/7/1/clip $(rm -rf ~) & \"x\".mp4");
         let (p, a) = command("macos", Action::Reveal, file).unwrap();

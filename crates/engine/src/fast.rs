@@ -531,6 +531,8 @@ pub(crate) mod testing {
     pub(crate) enum Mode {
         /// Honours `Range`.
         Ranges,
+        /// Do not reply until both range requests have arrived.
+        PairedRanges,
         /// Ignores `Range` and does not advertise it.
         None,
         /// Advertises `Accept-Ranges: bytes` but answers `200` to a range.
@@ -557,6 +559,7 @@ pub(crate) mod testing {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let cuts = Arc::new(AtomicUsize::new(short_first));
+        let pair = Arc::new(tokio::sync::Barrier::new(2));
         tokio::spawn(async move {
             loop {
                 let Ok((mut socket, _)) = listener.accept().await else {
@@ -564,6 +567,7 @@ pub(crate) mod testing {
                 };
                 let body = body.clone();
                 let cuts = cuts.clone();
+                let pair = pair.clone();
                 tokio::spawn(async move {
                     let mut buf = vec![0u8; 8192];
                     // One request per accepted socket (`Connection: close`).
@@ -587,7 +591,10 @@ pub(crate) mod testing {
                             Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?))
                         });
                     let reply = match range {
-                        Some((a, b)) if mode == Mode::Ranges => {
+                        Some((a, b)) if matches!(mode, Mode::Ranges | Mode::PairedRanges) => {
+                            if mode == Mode::PairedRanges {
+                                pair.wait().await;
+                            }
                             let b = b.min(body.len() - 1);
                             let full = b - a + 1;
                             // Only large parallel-sized ranges are cut short;
@@ -682,15 +689,17 @@ mod tests {
 
     #[tokio::test]
     async fn parallel_hides_the_round_trip() {
-        // 20 pieces, 150 ms per request: sequential needs 3 s, 8 connections ~0.5 s.
-        let body = sample(PIECE as usize * 20);
-        let addr = serve(body.clone(), Duration::from_millis(150), Mode::Ranges).await;
-        let started = std::time::Instant::now();
-        let (result, out, _) = run(addr, body.len() as u64).await;
-        let took = started.elapsed();
+        // A serial client cannot complete the first request. The timeout
+        // only bounds a deadlock, independent of runner speed or disk I/O.
+        let body = sample(PIECE as usize * 2);
+        let addr = serve(body.clone(), Duration::ZERO, Mode::PairedRanges).await;
+        let (result, out, done) =
+            tokio::time::timeout(Duration::from_secs(20), run(addr, body.len() as u64))
+                .await
+                .expect("two range requests must be in flight together");
         assert_eq!(result, Ok(()));
         assert!(out == *body);
-        assert!(took < Duration::from_millis(1500), "took {took:?}");
+        assert_eq!(done, body.len() as u64);
     }
 
     #[tokio::test]

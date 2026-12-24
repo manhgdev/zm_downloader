@@ -1,14 +1,142 @@
-name: Rust
-on: [push, pull_request]
+name: Build apps
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
 jobs:
-  test:
+  desktop:
+    name: ${{ matrix.platform }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        include:
+          - platform: macOS-universal
+            os: macos-latest
+          - platform: Windows-x64
+            os: windows-latest
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - run: cargo fmt --check
+      - uses: actions/checkout@v7
+      - run: rustc -V
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-      - run: cargo build --locked --release --workspace
+      - run: bash scripts/ci-tauri.sh
+      - name: Build universal app and DMG
+        if: runner.os == 'macOS'
+        working-directory: apps/shell
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo tauri build --ci --target universal-apple-darwin --bundles app -- --locked
+          app="ZM Universal Downloader.app"
+          mkdir -p ../../dist "$RUNNER_TEMP/image"
+          ditto "../../target/universal-apple-darwin/release/bundle/macos/$app" "$RUNNER_TEMP/image/$app"
+          cd "$RUNNER_TEMP/image"
+          test -s "$app/Contents/Resources/web/index.html"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/zm-shell"
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          ln -s /Applications Applications
+          dmg="$GITHUB_WORKSPACE/dist/ZM-Downloader-macOS-universal.dmg"
+          hdiutil create -volname "ZM Universal Downloader" -srcfolder . -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        working-directory: apps/shell
+        run: |
+          cargo tauri build --ci --bundles nsis -- --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory ../../dist
+          Copy-Item ../../target/release/bundle/nsis/*-setup.exe ../../dist/ZM-Downloader-Windows-x64-setup.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ZM-Downloader-${{ matrix.platform }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    name: Android APK (arm64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - run: bash scripts/ci-tauri.sh
+      - name: Install Android SDK and NDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;37.0.0" "ndk;28.0.13004108"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
+      - name: Build release APK
+        working-directory: apps/shell
+        run: |
+          cargo tauri android init --ci --skip-targets-install
+          cargo tauri icon icons/icon.png
+          main=gen/android/app/src/main
+          cp network_security_config.xml "$main/res/xml/"
+          sed -i 's|<application$|<application android:networkSecurityConfig="@xml/network_security_config"|' "$main/AndroidManifest.xml"
+          grep -q 'android:networkSecurityConfig' "$main/AndroidManifest.xml"
+          cargo tauri android build --ci --apk --target aarch64
+      - name: Align, sign with a temporary test key and verify
+        run: |
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          key="$RUNNER_TEMP/test.jks"
+          mkdir dist
+          out=dist/ZM-Downloader-Android-arm64-test.apk
+          keytool -genkeypair -keystore "$key" -alias test -keyalg RSA -keysize 2048 -validity 3650 \
+            -storepass android -keypass android -dname "CN=ZM CI Test"
+          "$tools/zipalign" -P 16 -f 4 apps/shell/gen/android/app/build/outputs/apk/*/release/*-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-pass pass:android --out "$out" "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" verify --verbose "$out"
+          "$tools/zipalign" -c -P 16 4 "$out"
+          unzip -t "$out" 'lib/arm64-v8a/libzm_shell.so'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ZM-Downloader-Android-arm64-test
+          path: dist/*.apk
+          if-no-files-found: error
+          compression-level: 0
+
+  ios:
+    name: iOS IPA (arm64, unsigned)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - run: bash scripts/ci-tauri.sh
+      - name: Build iPhone archive and unsigned IPA
+        working-directory: apps/shell
+        run: |
+          command -v xcodegen || brew install xcodegen
+          command -v pod || brew install cocoapods
+          cargo tauri ios init --ci --skip-targets-install
+          cargo tauri icon icons/icon.png
+          cargo tauri ios build --ci --target aarch64 --no-sign
+          mkdir ../../dist
+          ipa=../../dist/ZM-Downloader-iOS-arm64-unsigned.ipa
+          cp gen/apple/build/*/*.ipa "$ipa"
+          unzip -q "$ipa" -d "$RUNNER_TEMP/ipa"
+          cd "$RUNNER_TEMP/ipa/Payload"
+          exe=$(plutil -extract CFBundleExecutable raw ./*.app/Info.plist)
+          lipo -verify_arch arm64 ./*.app/"$exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ZM-Downloader-iOS-arm64-unsigned
+          path: dist/*.ipa
+          if-no-files-found: error
+          compression-level: 0
