@@ -40,6 +40,19 @@ pub fn validate(url: &Url) -> Result<()> {
     if url.scheme() != "https" {
         return Err("HTTPS");
     }
+    validate_host(url)
+}
+
+/// Plain HTTP is opt-in by explicit URL, on port 80 only. Provider calls,
+/// signed streams and authenticated requests still require HTTPS.
+pub fn validate_input(url: &Url) -> Result<()> {
+    if url.scheme() == "http" && url.port().is_none() {
+        return validate_host(url);
+    }
+    validate(url)
+}
+
+fn validate_host(url: &Url) -> Result<()> {
     if url.as_str().len() > 32768 || !url.username().is_empty() || url.password().is_some() {
         return Err("URL");
     }
@@ -47,12 +60,16 @@ pub fn validate(url: &Url) -> Result<()> {
     if host == "localhost"
         || host.ends_with(".localhost")
         || host.ends_with(".local")
+        || host.ends_with(".internal")
         || host
             .trim_matches(['[', ']'])
             .parse::<IpAddr>()
             .is_ok_and(|ip| !public(ip))
     {
         return Err("PRIVATE");
+    }
+    if url.domain().is_some() && !host.contains('.') {
+        return Err("URL");
     }
     Ok(())
 }
@@ -153,6 +170,15 @@ pub fn current_proxy() -> Option<Proxy> {
 }
 
 pub async fn client(url: &Url, seconds: u64, local_test: bool) -> Result<Client> {
+    build_client(url, seconds, local_test, false).await
+}
+
+async fn build_client(
+    url: &Url,
+    seconds: u64,
+    local_test: bool,
+    public_input: bool,
+) -> Result<Client> {
     let mut builder = Client::builder()
         .user_agent(USER_AGENT)
         .no_proxy()
@@ -177,7 +203,11 @@ pub async fn client(url: &Url, seconds: u64, local_test: bool) -> Result<Client>
     }
     if !(cfg!(test) && local_test && url.host_str() == Some("127.0.0.1") && url.scheme() == "http")
     {
-        validate(url)?;
+        if public_input {
+            validate_input(url)?;
+        } else {
+            validate(url)?;
+        }
         if let Some(host) = url.domain() {
             let port = url.port_or_known_default().ok_or("URL")?;
             let addresses: Vec<_> = timeout(Duration::from_secs(10), lookup_host((host, port)))
@@ -436,6 +466,50 @@ pub async fn bounded_body(mut response: Response, limit: usize) -> Result<Vec<u8
     }
     Ok(data)
 }
+/// Anonymous, DNS-pinned requests for pasted web pages. Never forward a
+/// Cookie, Authorization or Referer from one redirect hop to the next.
+pub async fn public_get(start: &Url) -> Result<(Response, Url)> {
+    validate_input(start)?;
+    let url = start.clone();
+    public_follow(url, None).await
+}
+
+pub(crate) async fn public_follow(
+    mut url: Url,
+    mut first: Option<Response>,
+) -> Result<(Response, Url)> {
+    for _ in 0..=6 {
+        let response = if let Some(response) = first.take() {
+            response
+        } else {
+            build_client(&url, 7200, false, true)
+                .await?
+                .get(url.clone())
+                .headers(policy_headers(&url))
+                .header(reqwest::header::ACCEPT_ENCODING, "identity")
+                .send()
+                .await
+                .map_err(request_error)?
+        };
+        if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            status(response.status().as_u16())?;
+            return Ok((response, url));
+        }
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|h| h.to_str().ok())
+            .ok_or("REDIRECT")?;
+        let next = url.join(location).map_err(|_| "REDIRECT")?;
+        if url.scheme() == "https" && next.scheme() != "https" {
+            return Err("REDIRECT");
+        }
+        validate_input(&next)?;
+        url = next;
+    }
+    Err("REDIRECT")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

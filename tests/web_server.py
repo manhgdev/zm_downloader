@@ -618,8 +618,9 @@ def check_row_numbers(browser):
                         b, th = r["badge"], r["thumb"]
                         assert b and th["l"] - 1 <= b["l"] and b["t"] >= th["t"] - 1 and b["b"] <= th["b"] + 1, ("badge must sit on the thumbnail", w, page, r)
             before = pg.evaluate(heights, sel)
-            pg.add_style_tag(content=".row-no, .thumb-no { display: none !important; }")
+            hidden = pg.add_style_tag(content=".row-no, .thumb-no { display: none !important; }")
             after = pg.evaluate(heights, sel)
+            hidden.evaluate("style => style.remove()")
             assert before == after, ("the row number changes the row height", w, page, before, after)
             if SHOTS:
                 pg.reload()
@@ -786,11 +787,10 @@ with sync_playwright() as pw:
             page.locator(".discover-toolbar").first.wait_for(timeout=5000)
         page.wait_for_timeout(100)
         preview[key] = page.evaluate(SIG)
-        assert page.locator(".storage-card").count() == 1 and "ZM · v0.2.0" in page.locator(".ver-mini").inner_text(), key
+        assert page.locator(".storage-card").count() == 1 and "ZM · v0.2.1" in page.locator(".ver-mini").inner_text(), key
 
     page.goto(BASE + "/#downloads")
     page.locator('[data-act="mode"]').click()
-    page.locator("#dlgOk").click()  # in-page confirm: preview has running sample tasks
     page.get_by_text("ZM engine", exact=False).first.wait_for(timeout=8000)
     assert page.locator('[data-act="reconnect"]').count() == 0
 
@@ -810,7 +810,7 @@ with sync_playwright() as pw:
     page.goto(BASE + "/#updates")
     assert "Check for updates" in page.locator("main").inner_text()
     page.locator('[data-act="upcheck"]').click()
-    page.get_by_text("No update source", exact=False).first.wait_for(timeout=3000)
+    page.get_by_text("Update checks are turned off", exact=False).first.wait_for(timeout=3000)
     print("real matches preview PASS")
     page.goto(BASE + "/#downloads")
 
@@ -895,10 +895,21 @@ with sync_playwright() as pw:
     page.locator('[data-act="dl"]').first.wait_for(timeout=30000)
     page.wait_for_function("document.querySelectorAll('.d-stale').length === 0", timeout=30000)
     # a search still running when the user leaves the page lands in the cache and shows on return
+    # This assertion exercises navigation during an in-flight request. Keep it
+    # independent of a second live Wikimedia search or provider rate limits.
+    pending = []
+    page.route("**/api/discover", lambda route: pending.append(route), times=1)
+    def finish_search(route):
+        assert route.request.post_data_json["q"] == "dog video"
+        route.fulfill(json={"items": [{"source": "Wikimedia", "title": "Dog video",
+                                      "url": "https://example.org/dog.mp4"}], "next": None})
     page.fill("#dq", "dog video")
     page.press("#dq", "Enter")
     page.locator('a.nav-btn[href="#downloads"]').click()
-    page.wait_for_function("(() => { const j = JSON.parse(localStorage.getItem('zm.discover.v1') || 'null'); return j && j.res && j.res.q === 'dog video'; })()", timeout=30000)
+    page.wait_for_function("location.hash === '#downloads'")
+    assert pending, "search should still be in flight"
+    finish_search(pending.pop())
+    page.wait_for_function("JSON.parse(localStorage.getItem('zm.discover.v1'))?.res?.q === 'dog video'", timeout=5000)
     page.locator('a.nav-btn[href="#discover"]').click()
     page.locator('[data-act="dl"]').first.wait_for(timeout=3000)
     assert page.input_value("#dq") == "dog video" and page.get_by_text("Searching", exact=False).count() == 0

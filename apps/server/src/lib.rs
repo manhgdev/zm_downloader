@@ -41,6 +41,7 @@ pub fn router(cfg: config::Config) -> Router {
         .route("/reveal-dir", post(api::reveal_dir))
         .route("/clipboard", get(api::clipboard))
         .route("/jobs/{id}/{action}", post(api::act))
+        .route("/analyze", post(api::analyze))
         .route("/discover", post(api::discover))
         .route("/provider/test", post(api::provider_test))
         .route("/proxy/test", post(api::proxy_test))

@@ -131,7 +131,7 @@ async fn transfer_once(
         let native = primary(job, dir.clone(), tx.clone(), thumb).await;
         if let Err(code) = &native
             && job.route == Route::Auto
-            && job.route.can_use_api(&job.url)
+            && job.url.scheme() == "https"
             && provider.is_some()
             && can_fallback(code)
         {
@@ -180,8 +180,10 @@ async fn primary(
     tx: watch::Sender<Meter>,
     thumb: &std::sync::Mutex<Option<Url>>,
 ) -> Outcome {
-    net::validate(&job.url)?;
-    let url = &job.url;
+    net::validate_input(&job.url)?;
+    let mut upgraded = job.url.clone();
+    upgraded.set_scheme("https").map_err(|_| "URL")?;
+    let url = &upgraded;
     if crate::discovery::nasa::handles(url) {
         let url = crate::discovery::nasa::resolve(url.clone(), job.quality).await?;
         return download(url, dir, tx, false, None, job.quality).await;
@@ -193,9 +195,34 @@ async fn primary(
         }
         return download_resolved(job, &media, dir, tx).await;
     }
-    if job.route == Route::Direct || !crate::native::recognized(url) {
-        let result = download(
-            url.clone(),
+    if job.route != Route::Direct && crate::native::recognized(url) {
+        match crate::native::resolve(url, job.quality).await {
+            Ok(media) => {
+                if let Ok(mut g) = thumb.lock() {
+                    *g = media.thumbnail.clone();
+                }
+                return download_resolved(job, &media, dir, tx).await;
+            }
+            Err(code) if !matches!(code, "EXTRACT" | "NO_MEDIA" | "FORMAT" | "PLAYER") => {
+                return Err(code);
+            }
+            Err(_) => {}
+        }
+    }
+    let mut target = url.clone();
+    let mut result = download(
+        target.clone(),
+        dir.clone(),
+        tx.clone(),
+        false,
+        None,
+        job.quality,
+    )
+    .await;
+    if job.url.scheme() == "http" && matches!(result, Err("CONNECT" | "TIMEOUT" | "NET" | "404")) {
+        target = job.url.clone();
+        result = download(
+            target.clone(),
             dir.clone(),
             tx.clone(),
             false,
@@ -203,15 +230,43 @@ async fn primary(
             job.quality,
         )
         .await;
-        if job.route == Route::Direct || result.as_ref().err() != Some(&"FORMAT") {
-            return result;
+    }
+    if job.route == Route::Direct || !matches!(result, Err("FORMAT" | "REDIRECT")) {
+        return result;
+    }
+    let mut items = crate::webpage::analyze(&target).await?;
+    let height =
+        |item: &crate::webpage::Item| crate::integration::formats::resolution(&item.quality);
+    let bound = crate::integration::formats::quality_bound(job.quality, items.iter().map(height));
+    items.sort_by_key(|item| {
+        std::cmp::Reverse((
+            job.quality == "Audio"
+                && matches!(item.format.as_str(), "mp3" | "m4a" | "flac" | "ogg" | "wav"),
+            bound.rank(height(item)),
+        ))
+    });
+    let mut last = "NO_MEDIA";
+    for candidate in items.into_iter().take(4) {
+        let next = zm_core::parse(&candidate.url)?;
+        if let Ok(mut g) = thumb.lock() {
+            *g = candidate.thumb.as_deref().and_then(|s| Url::parse(s).ok());
+        }
+        if candidate.format == "page" && next != target {
+            let media = crate::native::resolve(&next, job.quality).await?;
+            return download_resolved(job, &media, dir, tx).await;
+        }
+        tx.send_replace((0, None));
+        match crate::auth::with_auth(
+            None,
+            download(next, dir.clone(), tx.clone(), false, None, job.quality),
+        )
+        .await
+        {
+            Err(e) if can_fallback(e) => last = e,
+            other => return other,
         }
     }
-    let media = crate::native::resolve(url, job.quality).await?;
-    if let Ok(mut g) = thumb.lock() {
-        *g = media.thumbnail.clone();
-    }
-    download_resolved(job, &media, dir, tx).await
+    Err(last)
 }
 struct Selected<'a> {
     context: Option<&'a crate::native::PageContext>,
@@ -445,6 +500,41 @@ async fn download(
             hint.chars().take(8).collect::<String>()
         );
     }
+    if mime.to_ascii_lowercase().contains("text/html") {
+        return Err("FORMAT");
+    }
+    if hint.eq_ignore_ascii_case("mpd") || mime.to_ascii_lowercase().contains("dash+xml") {
+        let xml = net::body(response, 4 * 1024 * 1024).await?;
+        use crate::webpage::Dash;
+        let (track, kind) = match crate::webpage::dash(
+            &url,
+            std::str::from_utf8(&xml).map_err(|_| "DASH_LAYOUT")?,
+            quality,
+        )? {
+            Dash::Pair(track, audio) => {
+                return crate::tracks::pair(&dir, &stem, &track, &audio, None, &tx).await;
+            }
+            Dash::Single(track, kind) => (track, kind),
+        };
+        let part = crate::tracks::fetch(
+            &dir,
+            &track,
+            None,
+            &tx,
+            &Default::default(),
+            &Default::default(),
+        )
+        .await?;
+        crate::tracks::verify(&part.file, kind).await?;
+        return part
+            .finish(
+                &dir,
+                &stem,
+                if kind == Kind::Audio { "m4a" } else { "mp4" },
+                &tx,
+            )
+            .await;
+    }
     if hint.eq_ignore_ascii_case("m3u8")
         || url.path().to_ascii_lowercase().ends_with(".m3u8")
         || mime.to_ascii_lowercase().contains("mpegurl")
@@ -476,6 +566,7 @@ async fn download(
     let mut bytes = 0;
     let mut stream = Some(response);
     if let Some(first) = stream.as_ref()
+        && (local_test || url.scheme() == "https")
         && fast::eligible(first, total, &url)
     {
         let size = total.unwrap_or_default();
@@ -573,12 +664,18 @@ async fn open(
     allow_cdn: bool,
     local_test: bool,
 ) -> net::Result<(reqwest::Response, Url)> {
+    if !local_test && url.scheme() == "http" {
+        return net::public_get(&url).await;
+    }
     let response = if let Some(context) = context {
         let client = net::client(&url, 7200, local_test).await?;
         net::get_with_headers(&client, &url, local_test, context.headers(&url)).await?
     } else {
         net::get(&url, local_test).await?
     };
+    if !local_test && !allow_cdn && response.status().is_redirection() {
+        return net::public_follow(url, Some(response)).await;
+    }
     follow(response, url, allow_cdn, local_test).await
 }
 

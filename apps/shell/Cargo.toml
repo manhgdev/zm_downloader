@@ -1,6 +1,6 @@
 [package]
 name = "zm-shell"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Desktop and mobile shell: wraps the shared web UI (apps/web) in a native WebView and runs the zm-engine behind it."
 

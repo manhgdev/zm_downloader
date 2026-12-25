@@ -136,7 +136,7 @@
   const followURL = (raw) => {
     try {
       const u = new URL(raw);
-      if (u.protocol !== 'https:' || u.username || u.password || u.port || privateHost(u.hostname)) return null;
+      if (!/^https?:$/.test(u.protocol) || u.username || u.password || (u.port && u.protocol === 'http:') || privateHost(u.hostname)) return null;
       u.hash = ''; return u;
     } catch { return null; }
   };
@@ -156,22 +156,24 @@
         ? (u.pathname === '/watch' ? u.searchParams.get('v') : u.pathname.match(/^\/(?:shorts|live)\/([\w-]+)\/?$/)?.[1]) : '';
     return id && /^[\w-]{11}$/.test(id) ? id : '';
   };
+  const scanUrl = (raw) => youtubeCollection(raw) || followURL(raw)?.href || '';
   // Establish a baseline without calling old items new. Without overlap (e.g. a reordered or
   // truncated collection), use the new list as a baseline rather than guessing publication order.
   const applyFollowingScan = (c, hits) => {
     const dedup = new Set();
     const entries = hits.flatMap((h) => {
-      const id = h && !h.restricted && youtubeVideo(h.url);
+      const youtube = !!youtubeCollection(c.url);
+      const id = h && !h.restricted && (youtube ? youtubeVideo(h.url) : followURL(h.url)?.href);
       if (!id || dedup.has(id)) return [];
       dedup.add(id);
-      return [{ id, url: 'https://www.youtube.com/watch?v=' + id, title: String(h.title || id).slice(0, 180), sec: Number(h.duration) || 0 }];
+      return [{ id, url: youtube ? 'https://www.youtube.com/watch?v=' + id : id, title: String(h.title || id).slice(0, 180), sec: Number(h.duration) || 0 }];
     }).slice(0, 80);
     if (!entries.length) return null;
     const was = new Set(c.seen || []);
     const anchor = entries.findIndex((x) => was.has(x.id));
     const displayed = new Set((c.items || []).map((x) => x.id));
     const playlist = youtubeCollection(c.url).includes('/playlist?');
-    const added = (anchor < 0 ? [] : playlist ? entries : entries.slice(0, anchor))
+    const added = (!was.size ? [] : !youtubeCollection(c.url) ? entries : anchor < 0 ? [] : playlist ? entries : entries.slice(0, anchor))
       .filter((x) => !was.has(x.id) && !displayed.has(x.id));
     c.items = added.concat(c.items || []).slice(0, 20);
     c.seen = [...new Set([...dedup].slice(0, 80).concat(c.seen || []))].slice(0, 80);
@@ -180,27 +182,27 @@
   let followBusy = false, followNext = 0, followManual = false;
   const scanFollowing = async (force = false) => {
     if (force) {
-      S.channels.forEach((c) => { if (youtubeCollection(c.url)) c.scanAt = 0; });
+      S.channels.forEach((c) => { if (scanUrl(c.url)) c.scanAt = 0; });
       followManual = true;
     }
     const now = Date.now();
     if (!srvOn() || followBusy || now < followNext || (document.hidden && !followManual) || (!S.autoSync && !followManual)) return;
-    const c = S.channels.filter((x) => youtubeCollection(x.url) && (!x.scanAt || (S.autoSync && now - x.scanAt >= S.freq * 60_000)))
+    const c = S.channels.filter((x) => scanUrl(x.url) && (!x.scanAt || (S.autoSync && now - x.scanAt >= S.freq * 60_000)))
       .sort((a, b) => (a.scanAt || 0) - (b.scanAt || 0))[0];
     const refresh = () => { if (S.page === 'following' && canRefresh() && !S.dlg) render(); };
     if (!c) { if (followManual) { followManual = false; refresh(); } return; }
-    const url = youtubeCollection(c.url);
+    const url = scanUrl(c.url);
     followBusy = true; followNext = now + 5000;
     c.scanAt = now; saveFollowing(); refresh();
     try {
       // Native discovery only: no API-key fallback, no enqueue and no account actions.
-      const r = await api('/discover', 'POST', { source: 'YouTube', q: url, route: 'native' });
-      if (!isReal() || !S.channels.includes(c) || youtubeCollection(c.url) !== url) return;
+      const r = await api('/discover', 'POST', { source: 'All', q: url, route: 'native' });
+      if (!isReal() || !S.channels.includes(c) || scanUrl(c.url) !== url) return;
       const result = applyFollowingScan(c, Array.isArray(r?.items) ? r.items : []);
       c.scanError = result ? '' : 'NO_MEDIA';
       if (result) { c.lastOK = Date.now(); c.rebased = result.reset; }
     } catch (e) {
-      if (isReal() && S.channels.includes(c) && youtubeCollection(c.url) === url) c.scanError = e.code || 'CONNECT';
+      if (isReal() && S.channels.includes(c) && scanUrl(c.url) === url) c.scanError = e.code || 'CONNECT';
     } finally { followBusy = false; saveFollowing(); refresh(); }
   };
   const LIMIT = 512 * 1024 * 1024; // browser memory guard for Real HTTPS downloads
@@ -232,7 +234,7 @@
     try {
       const j = JSON.parse(store.get(DKEY) || 'null');
       if (!j || j.v !== 1) return;
-      if (typeof j.dq === 'string') S.dq = j.dq.slice(0, 180);
+      if (typeof j.dq === 'string') S.dq = j.dq.slice(0, 8192);
       if (DISCOVER_SOURCES.some(([v]) => v === j.dPlat)) S.dPlat = j.dPlat;
       if (['trending', 'views', 'new', 'long', 'short'].includes(j.dRank)) S.dRank = j.dRank;
       if (['grid', 'list'].includes(j.dView)) S.dView = j.dView;
@@ -287,6 +289,7 @@
     SERVER: ['The source server is temporarily unavailable.', 'Máy chủ nguồn tạm thời không phản hồi.'],
     DNS: ['Could not reach the source.', 'Không kết nối được tới nguồn.'], NET: ['Could not reach the source.', 'Không kết nối được tới nguồn.'], CONNECT: ['Could not reach the source.', 'Không kết nối được tới nguồn.'],
     NO_MEDIA: ['No playable media matched this keyword. Try another word or paste a link.', 'Từ khóa này không có video/audio phù hợp. Thử từ khóa khác hoặc dán link.'],
+    DASH_LAYOUT: ['This DASH layout is not supported.', 'Chưa hỗ trợ kiểu chia đoạn DASH này.'],
     NO_SOURCE: ['Could not extract media from this page. Check the link or try Autolink.', 'Không lấy được tệp từ trang này. Kiểm tra link hoặc thử Autolink.'],
     EXTRACT: ['Could not extract media from this page. Check the link or try Autolink.', 'Không lấy được tệp từ trang này. Kiểm tra link hoặc thử Autolink.'],
     PLAYER: ['The page did not expose a public media stream (usually VIP, DRM, or app-only signed playback — cookies cannot unlock this).', 'Trang phát không cung cấp luồng công khai (thường là VIP, DRM hoặc chỉ phát trong ứng dụng có chữ ký — cookie không mở được).'],
@@ -464,25 +467,87 @@
     const m = document.getElementById('main');
     if (S.page === 'discover' && m && !m.scrollTop && dScroll > 0) m.scrollTop = dScroll;
   }
-  async function addServer(urls, route, titles) {
-    try {
-      // `titles` (from Discover) are shown at once; for pasted links the server looks the title up.
-      const d = await api('/jobs', 'POST', { urls, titles: titles || [], quality: qualityOf(), route: route || S.method, ...apiPayload() });
-      S.err = d.errors && d.errors.length ? reasonOf(d.errors[0].code) : '';
-      if (d.errors && d.errors.length) toastJobFail(d.errors[0].code);
-      if (d.jobs && d.jobs.length) S.urlText = '';
-      await syncJobs();
-      return d.jobs ? d.jobs.length : 0;
-    } catch (e) {
-      S.err = reasonOf(e.code);
-      toastJobFail(e.code);
-      return 0;
+  // One parser serves pasted text, native clipboard, discovery and follow dialogs.
+  const linkInput = window.ZMLinks;
+  const singleLink = (raw) => {
+    const { urls, invalid } = linkInput(raw);
+    return urls.length === 1 && !invalid.length ? urls[0] : '';
+  };
+  let analysis = null;
+  let externalFallback = false;
+  async function inspectLinks() {
+    const { urls, invalid } = linkInput(S.urlText);
+    if (!urls.length) { S.err = reasonOf('URL'); return render(); }
+    const state = analysis = { busy: true, items: [], selected: new Set(), errors: invalid.map((_, i) => '#' + (i + 1) + ' · ' + reasonOf('URL')) };
+    S.err = ''; render();
+    const pages = urls.map((url, i) => ({ url, i }));
+    await pool(pages, async ({ url, i }) => {
+      if (analysis !== state) return;
+      try {
+        const r = await api('/analyze', 'POST', { url, ...(pxValid() ? { proxy: pxUrl() } : {}) });
+        pages[i].items = r.items;
+      } catch (e) { state.errors.push('#' + (i + 1) + ' ' + new URL(url).hostname + ' · ' + reasonOf(e.code)); }
+    }, 3);
+    if (analysis !== state) return;
+    const seen = new Set();
+    state.items = pages.flatMap((p) => p.items || []).filter((x) => !seen.has(x.url) && seen.add(x.url));
+    state.busy = false;
+    if (state.items.length === 1) state.selected.add(0);
+    render();
+  }
+  function mediaPanel() {
+    if (!analysis || !srvOn()) return '';
+    const { items, selected, errors, busy } = analysis;
+    return `<section class="card pad-sm media-panel" aria-live="polite">
+      <div class="dl-bar"><b>${busy ? t('Looking for media…', 'Đang tìm nội dung…') : t(`${items.length} results`, `${items.length} kết quả`)}</b>
+      <span class="topbar-spacer"></span>
+      ${items.length ? `<button class="btn-outline sm" data-act="pickmedia" ${selected.size ? '' : 'disabled'}>${t('Download selected', 'Tải mục đã chọn')} (${selected.size})</button>
+      <button class="btn-primary sm" data-act="allmedia">${t('Download all', 'Tải tất cả')}</button>` : ''}
+      <button class="btn-outline sm" data-act="closemedia">${t('Close', 'Đóng')}</button></div>
+      ${errors.map((x) => `<div role="alert">${esc(x)}</div>`).join('')}
+      <div class="media-list">${items.map((x,i) => `<label class="media-choice">
+        <input type="checkbox" data-media="${i}" ${selected.has(i) ? 'checked' : ''}>
+        ${x.thumb && safeUrl(x.thumb) ? `<img src="${esc(x.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}
+        <span><b>${esc(x.title)}</b><small>${esc([x.source, x.format, x.quality, new URL(x.url).pathname.split('/').pop()].filter(Boolean).join(' · '))}</small></span>
+      </label>`).join('')}</div></section>`;
+  }
+  async function pickMedia(all) {
+    if (!analysis || analysis.busy) return;
+    const list = analysis.items.filter((_, i) => all || analysis.selected.has(i));
+    if (!list.length) return;
+    analysis = null; render();
+    const n = await addServer(list.map(x => x.url), S.method, list.map(x => x.title));
+    render();
+    if (n) toast(t(`${n} queued`, `Đã thêm ${n} mục`), 'ok');
+  }
+  async function addServer(urls, route, titles, invalid = []) {
+    const errors = invalid.map((_, i) => '#' + (i + 1) + ' · ' + reasonOf('URL'));
+    const request = { quality: qualityOf(), route: route || S.method, ...apiPayload(), allowExternalFallback: externalFallback && S.method === 'Auto' };
+    const original = S.urlText;
+    let added = 0;
+    for (let i = 0; i < urls.length; i += 20) {
+      const part = urls.slice(i, i + 20);
+      try {
+        const d = await api('/jobs', 'POST', { ...request, urls: part, titles: (titles || []).slice(i, i + 20) });
+        added += d.jobs?.length || 0;
+        for (const e of d.errors || []) {
+          const index = part.indexOf(e.url);
+          errors.push(`#${i + index + 1} ${index >= 0 ? new URL(part[index]).hostname : ''} · ${reasonOf(e.code)}`);
+        }
+        if (d.errors?.length) toastJobFail(d.errors[0].code);
+      } catch (e) {
+        errors.push(...part.map((_, j) => '#' + (i + j + 1) + ' · ' + reasonOf(e.code)));
+      }
     }
+    S.err = errors.join('\n');
+    if (added && S.urlText === original && !titles) S.urlText = invalid.join('; ');
+    await syncJobs();
+    return added;
   }
   let discoverTimer = 0;
   async function discoverSearch(more) {
     clearTimeout(discoverTimer);
-    const q = S.dq.trim();
+    const q = singleLink(S.dq) || S.dq.trim();
     if (more && !(S.dres && !S.dres.loading && S.dres.next != null)) return; // infinite scroll: one page at a time, only while there is more
     if (!q && !more) return;
     const plat = more && S.dres && S.dres.plat ? S.dres.plat : S.dPlat;
@@ -557,7 +622,7 @@
   const sw = (act, on, label) => `<button class="switch-btn${on ? ' on' : ''}" data-act="${act}" role="switch" aria-checked="${on}" aria-label="${esc(label)}"><span class="switch-knob"></span></button>`;
   const chk = (act, on, label) => `<button class="chk-btn${on ? ' checked' : ''}" data-act="${act}" role="checkbox" aria-checked="${on}" aria-label="${esc(label)}">${on ? I.icon('Check', '#fff', 12) : ''}</button>`;
   const pageHead = (title, sub, actions = '') => `<div class="page-header"><div><h1 class="page-title">${title}</h1><p class="page-sub">${sub}</p></div><div class="header-actions">${actions}</div></div>`;
-  const VERSION = '0.2.0';
+  const VERSION = '0.2.1';
   const verOf = () => (S.srv && S.srv.version) || VERSION;
   const inApp = () => !!(S.srv && S.srv.app);
   // The app already holds the files, so "Save file" becomes "Show in folder" (hidden where the OS cannot do it).
@@ -814,10 +879,10 @@
   }
   const followItem = (x) => {
     if (!x) return false;
-    const url = isReal() && youtubeCollection(x.url);
+    const url = isReal() && (youtubeCollection(x.url) || (!youtubeVideo(x.url) && scanUrl(S.dres?.q)));
     if (!url && !x.ch) return false;
     const name = x.ch || fileName(new URL(url));
-    if (S.channels.some((c) => url ? youtubeCollection(c.url) === url : c.name === name && c.src === x.src)) return false;
+    if (S.channels.some((c) => url ? scanUrl(c.url) === url : c.name === name && c.src === x.src)) return false;
     S.channels.push({ id: followID(), name, url: url || '', handle: url ? new URL(url).hostname : '', src: x.src, av: S.channels.length, cat: ['—', '—'], scan: S.freq, fresh: 0, mode: 'notify' });
     saveFollowing();
     return true;
@@ -1113,15 +1178,18 @@
       <div class="card pad-sm dl-bar">
         <label class="input-box white dl-url">${I.icon('Link', '#7a8980', 15)}<input id="urlText" data-bind="urlText" value="${esc(S.urlText)}" placeholder="${t('Paste a video, playlist or channel URL…', 'Dán liên kết video, playlist hoặc danh sách liên kết vào đây…')}" aria-label="URL" autocomplete="off"></label>
         <button class="btn-outline" data-act="paste" title="${t('Paste from clipboard', 'Dán từ bộ nhớ tạm')}">${I.icon('ClipboardPaste', 'currentColor', 15)}<span class="hide-sm">${t('Paste', 'Dán')}</span></button>
+        ${srvOn() ? `<button class="btn-outline" data-act="analyze" ${analysis?.busy ? 'disabled' : ''}>${t('Analyze', 'Phân tích')}</button>` : ''}
         ${sel('method', S.method, methodOpts())}
         <button class="btn-primary" data-act="add">${I.icon('Download', '#fff', 15)} ${t('Download', 'Tải xuống')}</button>
       </div>
+      ${mediaPanel()}
+      ${srvOn() && S.method === 'Auto' && (S.srv.provider || S.secrets.apikey) ? `<label class="fallback-option"><input type="checkbox" data-fallback ${externalFallback ? 'checked' : ''}> ${t('Allow sending other public URLs to Autolink if extraction fails', 'Cho phép gửi link website khác đến Autolink nếu không lấy được nội dung')}</label>` : ''}
       ${isReal() && S.srv === false ? `<div class="notice-bar" role="status">${I.icon('Info', 'currentColor', 15)} <span style="flex:1">${t('ZM server not connected. This page is served without the download engine, so only direct HTTPS file links work (browser limits).', 'Chưa kết nối máy chủ ZM. Trang này chạy không có công cụ tải, nên chỉ tải được liên kết HTTPS trực tiếp đến tệp (giới hạn của trình duyệt).')}</span><button class="btn-outline sm" data-act="reconnect">${t('Retry', 'Thử lại')}</button></div>` : ''}
       ${S.err ? `<div class="notice-bar" role="alert" style="color:var(--danger)">${I.icon('Alert', 'currentColor', 15)} ${esc(S.err)}</div>` : ''}
       <div class="filter-tabs" role="tablist">${f.map((l, i) => `<button class="filter-tab${i === S.filter ? ' active' : ''}" role="tab" aria-selected="${i === S.filter}" data-act="filter" data-i="${i}">${l} <span class="badge-pill${i === S.filter ? ' active-count' : ''}">${counts[i]}</span></button>`).join('')}</div>
       <div class="card pad-0">
         <div class="table-head dl-grid"><div class="dl-chk">${selHeadBox()}</div>${rowNoHead()}<div class="dl-content">${t('Content', 'Nội dung')}</div><div class="dl-format hide-sm">${t('Format / Quality', 'Định dạng / Chất lượng')}</div><div class="dl-progress col-prog">${t('Progress', 'Tiến độ')}</div><div class="dl-speed-col hide-sm">${t('Speed', 'Tốc độ')}</div><div class="dl-eta-col hide-md">${t('ETA', 'Còn lại')}</div><div class="dl-acts row-acts-head">${t('Actions', 'Thao tác')}</div></div>
-        ${rows || empty(t('Nothing here yet', 'Chưa có tác vụ'), isReal() ? (S.srv ? t('Paste a video, audio or file link above. Separate several links with ;', 'Dán liên kết video, âm thanh hoặc tệp ở trên. Nhiều liên kết cách nhau bằng dấu ;') : t('Paste a direct HTTPS file link above. Separate several links with ;', 'Dán liên kết HTTPS trực tiếp đến tệp ở trên. Nhiều liên kết cách nhau bằng dấu ;')) : t('Paste a link above to add a sample task.', 'Dán liên kết ở trên để thêm tác vụ mẫu.'))}
+        ${rows || empty(t('Nothing here yet', 'Chưa có tác vụ'), isReal() ? (S.srv ? t('Paste a video, audio or file link above. Separate several links with ;', 'Dán liên kết video, âm thanh hoặc tệp ở trên. Các link có thể cách nhau bằng khoảng trắng, xuống dòng, dấu phẩy hoặc chấm phẩy') : t('Paste a direct HTTPS file link above. Separate several links with ;', 'Dán liên kết HTTPS trực tiếp đến tệp ở trên. Các link có thể cách nhau bằng khoảng trắng, xuống dòng, dấu phẩy hoặc chấm phẩy')) : t('Paste a link above to add a sample task.', 'Dán liên kết ở trên để thêm tác vụ mẫu.'))}
         ${infiniteTail('downloads', { more: jl.more, done: jl.windowed, endText: t(`All ${counts[S.filter]} tasks shown`, `Đã hiển thị hết ${counts[S.filter]} tác vụ`) })}
       </div></div>`;
   }
@@ -1167,7 +1235,7 @@
   const discoverItems = () => {
     if (isReal()) {
       return S.dres ? S.dres.items.map((x, i) => ({ id: 'r' + i, live: i, title: x.title, src: x.source, ch: x.author || '', scene: i, dur: x.duration > 0 ? fmtDur(x.duration) : '', sec: x.duration, size: x.size, views: x.views, ageD: ageDays(x.date),
-        tags: [x.license].filter(Boolean), thumb: x.thumb, restricted: x.restricted, url: x.url })) : [];
+        tags: [x.license, x.format, x.quality].filter(Boolean), thumb: x.thumb, restricted: x.restricted, url: x.url })) : [];
     }
     const q = S.dq.trim().toLowerCase();
     return DISCOVER.filter((d) => (S.dPlat === 'all' || d.src === S.dPlat) && (!q || [d.title, d.ch, ...d.tags].join(' ').toLowerCase().includes(q)))
@@ -1290,7 +1358,7 @@
     const news = [...new Map(allFresh.map((x) => [x.id, x])).values()];
     const scanLabel = (c) => !real ? t(`Every ${c.scan} min`, `Quét mỗi ${c.scan} phút`)
       : !c.url ? t('Add a channel link', 'Cần bổ sung link kênh')
-      : !youtubeCollection(c.url) ? t('Scanning not supported', 'Chưa hỗ trợ quét')
+      : !scanUrl(c.url) ? t('Scanning not supported', 'Chưa hỗ trợ quét')
       : c.scanError ? reasonOf(c.scanError)
       : c.rebased ? t('Baseline reset', 'Đã tạo lại mốc theo dõi')
       : c.lastOK ? new Date(c.lastOK).toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-US') : t('Not scanned yet', 'Chưa quét');
@@ -1310,13 +1378,13 @@
       <div class="split-watchlist" ${real ? 'style="grid-template-columns:minmax(0,1fr)"' : ''}><div class="page-stack">
         <div class="card pad-sm" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><b style="font-size:13px">${t('Auto Sync', 'Tự động đồng bộ (Auto Sync)')}</b>${sw('autosync', S.autoSync, 'Auto Sync')}
           <span style="color:var(--muted);font-size:12.5px">${t('Frequency', 'Tần suất đồng bộ')}</span>${sel('freq', S.freq, [[5, t('Every 5 min', 'Mỗi 5 phút')], [15, t('Every 15 min', 'Mỗi 15 phút')], [30, t('Every 30 min', 'Mỗi 30 phút')], [60, t('Every hour', 'Mỗi giờ')]])}
-          <span class="topbar-spacer"></span>${real ? `<button class="btn-outline" data-act="followscan" ${!srvOn() || !S.channels.some((c) => youtubeCollection(c.url)) || followBusy || followManual ? 'disabled' : ''}>${followBusy || followManual ? t('Scanning…', 'Đang quét…') : t('Scan now', 'Quét ngay')}</button>` : ''}<button class="btn-primary" data-act="addch">${I.icon('Plus', '#fff', 15)} ${t('Add channel', 'Thêm kênh')}</button></div>
+          <span class="topbar-spacer"></span>${real ? `<button class="btn-outline" data-act="followscan" ${!srvOn() || !S.channels.some((c) => scanUrl(c.url)) || followBusy || followManual ? 'disabled' : ''}>${followBusy || followManual ? t('Scanning…', 'Đang quét…') : t('Scan now', 'Quét ngay')}</button>` : ''}<button class="btn-primary" data-act="addch">${I.icon('Plus', '#fff', 15)} ${t('Add channel', 'Thêm kênh')}</button></div>
         <div class="filter-tabs">${plats.map((p) => `<button class="filter-tab${S.wFilter === p ? ' active' : ''}" data-act="wf" data-k="${p}">${p === 'all' ? t('All', 'Tất cả') : p} <span class="badge-pill${S.wFilter === p ? ' active-count' : ''}">${cnt(p)}</span></button>`).join('')}</div>
         <div class="card pad-0"><div class="table-head fol-grid"><div class="fol-chk"></div>${rowNoHead()}<div class="fol-channel">${t('Channel', 'Kênh')}</div><div class="fol-plat hide-sm">${t('Platform', 'Nền tảng')}</div><div class="fol-cat hide-md">${t('Category', 'Danh mục')}</div><div class="fol-scan hide-md">${t('Scan', 'Lịch quét')}</div><div class="fol-new">${t('New', 'Nội dung mới')}</div><div class="fol-mode">${real ? t('Actions', 'Thao tác') : t('Mode', 'Chế độ')}</div></div>${rows}</div></div>
         <div class="card"><div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0;font-size:16px">${t('New content', 'Nội dung mới')} <span class="badge-pill active-count">${real ? news.length : FRESH.length}</span></h2></div>
           <p class="page-sub" style="margin-bottom:8px">${t('Newly detected content from followed channels.', 'Các nội dung mới được phát hiện từ kênh bạn theo dõi.')}</p>
           ${real ? (news.map((x) => {
-            const url = youtubeVideo(x.url) ? safeUrl(x.url) : '';
+            const url = scanUrl(x.url);
             return url ? `<div class="table-row" style="padding:10px 0"><div style="flex:1;min-width:0"><div class="truncate">${esc(x.title)}</div><div class="truncate" style="font-size:11.5px;color:var(--muted)">${esc(x.c.name)}</div></div><a class="btn-outline sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${t('Open', 'Mở')}</a> <button class="btn-outline sm" data-act="followingdl" data-id="${esc(x.id)}" ${srvOn() ? '' : 'disabled'}>${t('Download', 'Tải xuống')}</button></div>` : '';
           }).join('') || `<p class="page-sub">${t('No new videos since the baseline.', 'Chưa có video mới kể từ mốc theo dõi.')}</p>`) : ''}
           ${(real ? [] : FRESH).map((x) => `<div class="table-row" style="padding:10px 0">${I.thumbnail(x.scene, x.dur, 76, 46)}<div style="flex:1;min-width:0"><div class="truncate" style="font-weight:600" title="${esc(x.title)}">${esc(x.title)}</div><div style="font-size:11.5px;color:var(--muted)">${plat(x.src)} ${esc(x.ch)}</div><div style="font-size:11px;color:var(--muted)">${x.q} · ${fmtB(x.size)} · ${fmtAge(x.ago[0] * DAYS[x.ago[1]])}</div></div><button class="row-act-btn" data-act="freshdl" aria-label="${t('Download', 'Tải xuống')}">${I.icon('Download', 'currentColor', 14)}</button></div>`).join('')}</div>
@@ -1701,6 +1769,7 @@
     if (isReal()) loadFollowPrefs();
     S.lib = isReal() ? [] : structuredClone(SAMPLE_LIB);
     S.lSel = isReal() ? null : 'l1'; selReset(); S.checked.clear();
+    analysis = null; externalFallback = false;
     S.filter = 0; S.err = ''; S.urlText = ''; S.apiOk = !isReal(); S.apiMsg = ''; S.pxOk = false; S.pxMsg = '';
     S.seen = new Set(); S.seenFail = new Set(); S.toldAccess = false; failToastAt = 0;
     if (!keepDiscover) clearDiscover(true);
@@ -1708,11 +1777,11 @@
   const openDialog = (d) => { S.dlg = { value: '', error: '', ...d }; render(); };
   const editFollow = (c) => openDialog({
     kind: 'prompt', title: c ? t('Edit channel link', 'Sửa liên kết kênh') : t('Add channel', 'Thêm kênh'),
-    msg: t('Paste a YouTube channel or playlist URL to scan it. Other channels can be saved but are not scanned.', 'Dán link kênh hoặc playlist YouTube để quét. Nguồn khác chỉ lưu, chưa quét.'),
+    msg: t('Paste a public page, channel or playlist to check for new media.', 'Dán link trang công khai, kênh hoặc playlist để kiểm tra nội dung mới.'),
     value: c?.url || '', placeholder: 'https://www.youtube.com/@channel', ok: t('Save', 'Lưu'),
     onOk: (v) => {
-      const u = followURL(v.trim());
-      if (!u) return t('Enter a public HTTPS URL.', 'Nhập liên kết HTTPS công khai hợp lệ.');
+      const u = followURL(singleLink(v));
+      if (!u) return t('Enter a public web URL.', 'Nhập liên kết web công khai hợp lệ.');
       const key = youtubeCollection(u.href), src = platformOf(u), url = key || u.href;
       if (src === 'YouTube' && !key) return t('Use a channel or playlist link, not a video link.', 'Dùng link kênh hoặc playlist, không dùng link video lẻ.');
       if (S.channels.some((x) => x !== c && (youtubeCollection(x.url) || x.url) === url)) return t('Already followed.', 'Đã theo dõi liên kết này.');
@@ -1738,10 +1807,15 @@
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn-outline" data-act="dlgcancel">${t('Cancel', 'Hủy')}</button><button class="btn-primary${d.danger ? ' danger' : ''}" id="dlgOk" data-act="dlgok">${esc(d.ok || 'OK')}</button></div></div></div>`;
   };
   const A = {
+    analyze: inspectLinks,
+    closemedia: () => { analysis = null; render(); },
+    pickmedia: () => pickMedia(false),
+    allmedia: () => pickMedia(true),
     add() {
-      const parts = S.urlText.split(';').map((x) => x.trim()).filter(Boolean);
+      const { urls: parts, invalid } = linkInput(S.urlText);
+      analysis = null;
       if (!parts.length) { S.err = t('Enter a valid URL.', 'Nhập một URL hợp lệ.'); return render(); }
-      if (srvOn()) { S.err = ''; addServer(parts).then((n) => { render(); if (n) toast(t('Added to the download queue.', 'Đã thêm vào hàng đợi tải xuống.'), 'ok'); }); return; }
+      if (srvOn()) { S.err = ''; addServer(parts, null, null, invalid).then((n) => { render(); if (n) toast(t('Added to the download queue.', 'Đã thêm vào hàng đợi tải xuống.'), 'ok'); }); return; }
       const errs = [];
       let added = 0;
       for (const raw of parts) {
@@ -1803,7 +1877,7 @@
     reconnect: () => connect(),
     dmore: () => discoverSearch(true),
     cmore: (el) => { const c = chunks[el.dataset.k]; if (c) { c.n += CHUNK; render(); } }, // manual fallback without IntersectionObserver
-    batch: () => { const i = document.getElementById('urlText'); if (i) i.focus(); toast(t('Separate several links with ; then press Download.', 'Nhiều liên kết cách nhau bằng dấu ; rồi bấm Tải xuống.')); },
+    batch: () => { const i = document.getElementById('urlText'); if (i) i.focus(); toast(t('Paste multiple links separated by spaces, lines, commas or semicolons.', 'Các link có thể cách nhau bằng khoảng trắng, xuống dòng, dấu phẩy hoặc chấm phẩy rồi bấm Tải xuống.')); },
     rank: (el) => { S.dRank = el.dataset.k; selReset(); render(); saveDiscover(); },
     view: (el) => { S.dView = el.dataset.k; selReset(); render(); saveDiscover(); },
     dclear: () => { clearDiscover(); selReset(); render(); const i = document.getElementById('dq'); if (i) i.focus(); },
@@ -1833,7 +1907,7 @@
     },
     followingdl: async (el) => {
       const x = S.channels.flatMap((c) => c.items || []).find((it) => it.id === el.dataset.id);
-      if (!x || !srvOn() || !youtubeVideo(x.url)) return;
+      if (!x || !srvOn() || !scanUrl(x.url)) return;
       rememberDur(x.url, x.sec);
       const n = await addServer([x.url], 'Auto', [x.title]);
       toast(n ? t('Queued in Downloads.', 'Đã thêm vào Tải xuống.') : S.err, n ? 'ok' : 'err');
@@ -1990,6 +2064,8 @@
           txt = ((await navigator.clipboard.readText()) || '').trim();
         }
         if (!txt) { toast(t('The clipboard is empty.', 'Bộ nhớ tạm đang trống.'), 'warn'); return; }
+        analysis = null;
+        txt = txt.replace(/[\r\n]+/g, ' ');
         S.urlText = S.urlText.trim() ? `${S.urlText.trim()}; ${txt}` : txt; S.err = ''; render();
         const i = document.getElementById('urlText'); if (i) i.focus();
       } catch (e) {
@@ -2036,6 +2112,14 @@
   });
   root.addEventListener('change', (ev) => {
     const el = ev.target;
+    if (el.dataset.media !== undefined && analysis) {
+      if (el.checked) analysis.selected.add(+el.dataset.media); else analysis.selected.delete(+el.dataset.media);
+      const btn = root.querySelector('[data-act=pickmedia]');
+      btn.disabled = !analysis.selected.size;
+      btn.textContent = t('Download selected', 'Tải mục đã chọn') + ' (' + analysis.selected.size + ')';
+      return;
+    }
+    if (el.hasAttribute('data-fallback')) { externalFallback = el.checked; return; }
     if (el.tagName === 'SELECT') selectBusy = false;
     const k = el.dataset.bind;
     // Text inputs fire `change` on blur, i.e. on mousedown of the button being clicked: re-rendering there would swallow that click.
@@ -2050,11 +2134,24 @@
     else if (k.startsWith('mode-')) { const c = S.channels.find((x) => x.id === k.slice(5)); if (c) c.mode = el.value; }
     render();
   });
+  root.addEventListener('paste', (ev) => {
+    const el = ev.target;
+    if (!['urlText','dq','dlgInput','gq'].includes(el.id)) return;
+    const plain = ev.clipboardData?.getData('text/plain');
+    const text = plain && linkInput(plain).urls.length ? plain : ev.clipboardData?.getData('text/html') || plain;
+    if (!text) return;
+    const { urls, invalid } = linkInput(text);
+    if (!urls.length || invalid.length || el.id !== 'urlText' && urls.length !== 1) return;
+    ev.preventDefault();
+    el.setRangeText([...urls, ...invalid].join('; '), el.selectionStart, el.selectionEnd, 'end');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   root.addEventListener('input', (ev) => {
     const el = ev.target;
     if (el.dataset.bind === 'dlgValue' && S.dlg) { S.dlg.value = el.value; return; }
     if (el.dataset.bind && ['urlText', 'dq', 'lQ', 'gq'].includes(el.dataset.bind)) {
       S[el.dataset.bind] = el.value;
+      if (el.id === 'urlText' && analysis) { analysis = null; render(); }
       if (el.dataset.bind === 'dq' || el.dataset.bind === 'lQ') selReset();
       if (el.dataset.bind === 'dq') saveDiscover();
       if (el.dataset.bind === 'dq' && srvOn()) { clearTimeout(discoverTimer); if (S.dq.trim()) discoverTimer = setTimeout(() => discoverSearch(false), 800); return; }

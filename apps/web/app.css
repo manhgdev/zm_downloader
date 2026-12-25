@@ -2477,3 +2477,13 @@ html.has-selbar .toast {
     min-width: 0;
   }
 }
+
+.media-panel { display: grid; gap: 10px; min-width: 0; }
+.media-list { max-height: min(45vh, 480px); overflow: auto; }
+.media-choice { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-top: 1px solid var(--line); cursor: pointer; }
+.media-choice span { min-width: 0; overflow-wrap: anywhere; }
+.media-choice small { display: block; color: var(--muted); margin-top: 4px; }
+.media-choice img { width: 68px; height: 44px; object-fit: cover; border-radius: 6px; }
+.media-choice input, .fallback-option input { accent-color: #238364; }
+.fallback-option { font-size: 13px; color: var(--muted); }
+.notice-bar[role=alert] { white-space: pre-line; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }

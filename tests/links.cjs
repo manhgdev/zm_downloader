@@ -1,0 +1,10 @@
+const assert = require('node:assert/strict');
+require('../apps/web/links.js');
+const urls = text => ZMLinks(text).urls;
+assert.deepEqual(urls('Xem thử [tại đây](https://www.example.org/a_(b)) và <a href="https://example.org/v?x=1&amp;y=%2F">tải</a>'), ['https://www.example.org/a_(b)', 'https://example.org/v?x=1&y=%2F']);
+assert.deepEqual(urls('www.a.com;https://b.org/a,http://c.com/b\nwww.a.com/ x.vn/v'), ['https://www.a.com/','https://b.org/a','http://c.com/b','https://x.vn/v']);
+assert.deepEqual(urls('https://m.com/a?s=a,b;c%2F%3D&redirect=https://abc.net/'), ['https://m.com/a?s=a,b;c%2F%3D&redirect=https://abc.net/']);
+assert.deepEqual(urls('https%3A%2F%2Fexample.org%2Fa%3Fs%3D%252B'), ['https://example.org/a?s=%2B']);
+assert.deepEqual(urls('https://www. ftp://example.org javascript:alert(1) https://me:pass@example.org'), []);
+assert.deepEqual(urls('đẹp.vn/ảnh'), [new URL('https://đẹp.vn/ảnh').href]);
+assert.equal(urls(Array.from({length:45},(_,i)=>'https://example.org/'+i).join('\n')).length,45);

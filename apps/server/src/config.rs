@@ -45,7 +45,8 @@ fn var<T: std::str::FromStr>(name: &str, default: T) -> T {
 }
 
 /// Latest published (non-draft, non-prerelease) GitHub Release of this app.
-pub const RELEASES_URL: &str = "https://api.github.com/repos/manhgdev/zm_downloader/releases/latest";
+pub const RELEASES_URL: &str =
+    "https://api.github.com/repos/manhgdev/zm_downloader/releases/latest";
 
 /// `ZM_UPDATE_URL` unset → GitHub Releases; `off`/`none`/`0` → disabled;
 /// any other value must be an `https://` feed.

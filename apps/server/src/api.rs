@@ -314,6 +314,8 @@ fn route(name: &str) -> Route {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Create {
+    #[serde(rename = "allowExternalFallback")]
+    allow_external_fallback: bool,
     urls: Vec<String>,
     /// Titles the caller already knows (Discover results), one per entry of `urls` (by index);
     /// missing or empty entries are looked up by the server.
@@ -344,9 +346,7 @@ pub async fn create(
     };
     let (mut jobs, mut errors) = (vec![], vec![]);
     for (n, raw) in body.urls.iter().enumerate() {
-        let checked = zm_core::parse(raw).and_then(|u| {
-            // Plain http is accepted by `parse`; the engine only fetches HTTPS.
-            zm_engine::net::validate(&u)?;
+        let checked = input_url(raw).and_then(|u| {
             store.admit(&c.sid, c.ip, &u)?;
             Ok(u)
         });
@@ -356,10 +356,16 @@ pub async fn create(
                     &c.sid,
                     c.ip,
                     NewJob {
-                        url,
+                        url: url.clone(),
                         quality,
                         route,
-                        provider: provider.clone(),
+                        provider: if route.can_use_api(&url)
+                            || (route == Route::Auto && body.allow_external_fallback)
+                        {
+                            provider.clone()
+                        } else {
+                            None
+                        },
                         proxy: proxy.clone(),
                         title: body
                             .titles
@@ -671,6 +677,108 @@ fn hit(h: &discovery::Hit) -> Value {
     })
 }
 
+#[derive(Deserialize)]
+pub struct Analyze {
+    url: String,
+    #[serde(flatten)]
+    api: Api,
+}
+
+fn input_url(text: &str) -> Result<url::Url, &'static str> {
+    let text = text.trim();
+    let url = if text.contains("://") {
+        zm_core::parse(text)?
+    } else {
+        zm_core::parse(&format!("https://{}", text.trim_start_matches("//")))?
+    };
+    net::validate_input(&url)?;
+    Ok(url)
+}
+
+/// Native formats may carry account cookies or expiring CDN signatures.
+/// Return the original page for native downloads and re-resolve it in the worker.
+async fn inspect(store: &Store, api: &Api, raw: &str) -> Response {
+    let url = match input_url(raw) {
+        Ok(u) => u,
+        Err(e) => return err(StatusCode::UNPROCESSABLE_ENTITY, e),
+    };
+    let proxy = match proxy(store, api) {
+        Ok(p) => p,
+        Err(e) => return err(StatusCode::BAD_REQUEST, e),
+    };
+    let work = async {
+        let mut secure = url.clone();
+        secure.set_scheme("https").map_err(|_| "URL")?;
+        if zm_engine::native::recognized(&secure) || zm_engine::archive::item_id(&secure).is_some()
+        {
+            let native = async {
+                if zm_engine::archive::item_id(&secure).is_some() {
+                    zm_engine::archive::resolve(&secure).await
+                } else {
+                    zm_engine::native::resolve(&secure, "Auto").await
+                }
+            };
+            match auth::with_auth(store.auth_cookies(), native).await {
+                Ok(set) => {
+                    let mut formats = Vec::new();
+                    let mut qualities = Vec::new();
+                    for f in &set.formats {
+                        if !f.extension.is_empty() && !formats.contains(&f.extension) {
+                            formats.push(f.extension.clone());
+                        }
+                        if !f.quality.is_empty() && !qualities.contains(&f.quality) {
+                            qualities.push(f.quality.clone());
+                        }
+                    }
+                    return Ok(vec![zm_engine::webpage::item(
+                        &secure,
+                        &set.title,
+                        set.thumbnail.as_ref().map(url::Url::as_str),
+                        &formats.join(", "),
+                        &qualities.join(", "),
+                    )]);
+                }
+                Err(e)
+                    if !matches!(
+                        e,
+                        "EXTRACT" | "NO_MEDIA" | "FORMAT" | "PLAYER" | "NO_SOURCE"
+                    ) =>
+                {
+                    return Err(e);
+                }
+                _ => {}
+            }
+        }
+        let result = zm_engine::webpage::analyze(&secure).await;
+        if url.scheme() == "http" && matches!(result, Err("CONNECT" | "NET" | "TIMEOUT" | "404")) {
+            zm_engine::webpage::analyze(&url).await
+        } else {
+            result
+        }
+    };
+    match tokio::time::timeout(
+        std::time::Duration::from_secs(50),
+        net::with_proxy(proxy, work),
+    )
+    .await
+    {
+        Ok(Ok(items)) => Json(json!({"items":items,"errors":[],"next":null})).into_response(),
+        Ok(Err(e)) => err(StatusCode::UNPROCESSABLE_ENTITY, e),
+        Err(_) => err(StatusCode::GATEWAY_TIMEOUT, "TIMEOUT"),
+    }
+}
+
+pub async fn analyze(
+    State(store): State<Shared>,
+    axum::Extension(c): axum::Extension<Client>,
+    Json(body): Json<Analyze>,
+) -> Response {
+    if let Err(code) = store.admit_search(c.ip) {
+        return err(StatusCode::TOO_MANY_REQUESTS, code);
+    }
+    inspect(&store, &body.api, &body.url).await
+}
+
 pub async fn discover(
     State(store): State<Shared>,
     axum::Extension(c): axum::Extension<Client>,
@@ -679,7 +787,27 @@ pub async fn discover(
     if let Err(code) = store.admit_search(c.ip) {
         return err(StatusCode::TOO_MANY_REQUESTS, code);
     }
-    let query = body.q.trim().to_string();
+    let mut query = body.q.trim().to_string();
+    if query.contains("://")
+        || (!query.contains(char::is_whitespace)
+            && query
+                .split('/')
+                .next()
+                .is_some_and(|h| h.contains('.') && !h.ends_with('.')))
+    {
+        let url = match input_url(&query) {
+            Ok(url) => url,
+            Err(code) => return err(StatusCode::UNPROCESSABLE_ENTITY, code),
+        };
+        if zm_core::source::platform(&url).is_none() {
+            return inspect(&store, &body.api, &query).await;
+        }
+        let mut secure = url;
+        if secure.set_scheme("https").is_err() {
+            return err(StatusCode::UNPROCESSABLE_ENTITY, "URL");
+        }
+        query = secure.to_string();
+    }
     let Some(chosen) = source(&body.source) else {
         return err(StatusCode::BAD_REQUEST, "NO_SOURCE");
     };
@@ -1253,9 +1381,16 @@ mod tests {
         });
         assert_eq!(
             release_info(&gh),
-            ("0.3.1", Some("https://github.com/manhgdev/zm_downloader/releases/tag/v0.3.1"), Some("Fixes"))
+            (
+                "0.3.1",
+                Some("https://github.com/manhgdev/zm_downloader/releases/tag/v0.3.1"),
+                Some("Fixes")
+            )
         );
         let feed = json!({ "version": "v1.0.0", "url": "https://example.com/dl", "notes": "N" });
-        assert_eq!(release_info(&feed), ("1.0.0", Some("https://example.com/dl"), Some("N")));
+        assert_eq!(
+            release_info(&feed),
+            ("1.0.0", Some("https://example.com/dl"), Some("N"))
+        );
     }
 }

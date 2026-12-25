@@ -29,6 +29,7 @@ jobs:
       - name: Install Tauri CLI
         shell: bash
         run: bash scripts/ci-tauri.sh
+      - run: node tests/links.cjs
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
@@ -43,7 +44,7 @@ jobs:
           ditto "../../target/universal-apple-darwin/release/bundle/macos/$app" "$RUNNER_TEMP/image/$app"
           cd "$RUNNER_TEMP/image"
           test -s "$app/Contents/Resources/web/index.html"
-          lipo "$app/Contents/MacOS/zm-shell" -verify_arch arm64 x86_64
+          for arch in arm64 x86_64; do lipo "$app/Contents/MacOS/zm-shell" -verify_arch "$arch"; done
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
           ln -s /Applications Applications

@@ -878,7 +878,7 @@ impl Store {
             return;
         }
         let (tx, meter) = watch::channel::<Meter>((0, None));
-        let use_api = job.route.can_use_api(&job.url);
+        let use_api = job.route == zm_core::source::Route::Auto || job.route.can_use_api(&job.url);
         let auth = self.auth_cookies();
         let transfer = auth::with_auth(
             auth,

@@ -1,10 +1,12 @@
 [package]
 name = "zm-engine"
 # net::USER_AGENT embeds CARGO_PKG_VERSION.
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 
 [dependencies]
+dom_query = "0.30"
+roxmltree = "0.21"
 zm-core = { path = "../core" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json", "gzip", "http2", "cookies", "socks"] }
 tokio = { version = "1", features = ["full"] }

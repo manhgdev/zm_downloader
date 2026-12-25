@@ -1,4 +1,4 @@
-# ZM Universal Downloader 0.2.0
+# ZM Universal Downloader 0.2.1
 
 Một giao diện duy nhất (`apps/web`, responsive từ ~320 px đến 4K) cho **web**, **desktop** và **mobile**. Dán liên kết vào **Tải xuống**, giữ **Auto** / **Tải tiêu chuẩn**: engine Rust thử tải trực tiếp trước; API key chỉ là tùy chọn.
 
@@ -9,7 +9,8 @@ Một giao diện duy nhất (`apps/web`, responsive từ ~320 px đến 4K) cho
 ## Tính năng chính
 
 - **Một codebase UI** — sửa `apps/web` một lần là web + desktop + mobile cùng đổi
-- **Tải xuống** — Auto / Native / HTTPS / Autolink; chất lượng hoặc chỉ Audio; hàng loạt bằng liên kết phân cách `;`
+- **Tải xuống** — Auto / Native / HTTPS / Autolink; chất lượng hoặc chỉ Audio; dán văn bản, Markdown, HTML hoặc tên miền. Tách bằng khoảng trắng, xuống dòng, dấu phẩy hoặc `;`. App loại trùng và gửi từng lô tối đa 20 link.
+- **Phân tích** — chọn từng mục hoặc tải tất cả. `POST /api/analyze` nhận `{"url":"https://example.org/video"}`, trả danh sách `items`. Auto ưu tiên bộ trích xuất riêng, sau đó thử file và trang web công khai. HTTP cổng 80 chỉ áp dụng khi nhập HTTP và HTTPS không kết nối được. Có hỗ trợ HLS và DASH tĩnh dùng tệp MP4 nguyên vẹn. Trang cần chạy JavaScript, đăng nhập hoặc DRM có thể không trả media.
 - **Khám phá** — từ khóa trên nguồn công khai hoặc dán link bài đăng; meta (thời lượng, views, dung lượng ước tính, tags)
 - **Thư viện** — danh sách + chi tiết; giữ sau khi mở lại qua `library.json`
 - **Cài đặt / lưu trữ** — thư mục, chất lượng, số luồng, ngôn ngữ; cookie phiên chỉ trên app / `ZM_LOCAL=1`
