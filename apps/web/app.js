@@ -101,7 +101,7 @@
       zm: { name: 'ZM Autolink', url: 'https://api.zm.io.vn', ep: '/v1/social/autolink', method: 'POST', keyHeader: 'apikey', bearer: false, headers: [['Content-Type', 'application/json']] },
       custom: { name: 'Custom REST Provider', url: 'https://api.example.invalid', ep: '/v1/download', method: 'POST', keyHeader: 'Authorization', bearer: true, headers: [['Accept', 'application/json'], ['Content-Type', 'application/json']] },
     },
-    set: { conc: 3, resume: true, quality: '1080p', startup: true },
+    set: { pasteDownload: store.get('zm.pasteDownload') !== 'false', conc: 3, resume: true, quality: '1080p', startup: true },
     upChecked: false, upInfo: null, upNotify: false, logLevel: 'all', gq: '', dlg: null, secrets: {}, // in-memory only, never persisted
     srv: null, dres: null, apiMsg: '', seen: new Set(), // srv: null = connecting, false = no server, object = /api/health
     // Local/app cookie import (never shown on a public server). Values never stay in S — only domain status.
@@ -1469,6 +1469,7 @@
       ['Folder', t('Default save folder', 'Thư mục lưu mặc định'), inApp() ? t('Finished files are saved in this folder.', 'Tệp tải xong được lưu trong thư mục này.') : t('The browser decides where finished files are saved.', 'Trình duyệt quyết định nơi lưu các tệp đã tải xong.'), `<span style="display:flex;gap:8px;align-items:center;min-width:0"><span class="badge-pill truncate" style="max-width:240px" title="${esc(inApp() ? S.srv.dir : 'Downloads')}">${esc(inApp() ? S.srv.dir.split(/[\\/]/).slice(-2).join('/') : 'Downloads')}</span>${inApp() ? `<button class="btn-outline" data-act="revealdir">${I.icon('Folder', 'currentColor', 14)} ${REVEAL_LBL()}</button>` : ''}</span>`],
       ['Download', t('Download mode', 'Chế độ tải'), t('Default method for new downloads (Standard tries direct first).', 'Phương thức mặc định cho lượt tải mới (Tải tiêu chuẩn ưu tiên tải trực tiếp).'), sel('setMethod', S.method, methodOpts(), 'method')],
       ['Layers', t('Concurrent downloads', 'Số luồng tải đồng thời'), t('Number of tasks that run at once (1 – 16).', 'Số tác vụ tải đồng thời (1 – 16).'), sel('conc', S.set.conc, [1, 2, 3, 4, 5, 8, 16].map((n) => [n, n]))],
+      ['ClipboardPaste', t('Download on paste', 'Tải ngay khi dán'), t('In Downloads, paste links with Ctrl+V or ⌘V to start downloading. Saved automatically.', 'Ở tab Tải xuống, dán link bằng Ctrl+V hoặc ⌘V để tải ngay. Tùy chọn được lưu tự động.'), sw('set-pasteDownload', S.set.pasteDownload, t('Download on paste', 'Tải ngay khi dán'))],
       ['RotateCw', t('Auto resume', 'Tự động khôi phục'), t('Continue unfinished tasks after restart or network loss.', 'Tự động tiếp tục các tác vụ đang tải khi khởi động lại hoặc sau mất kết nối.'), sw('set-resume', S.set.resume, t('Auto resume', 'Tự động khôi phục'))],
       ['Hd', t('Default quality', 'Chất lượng mặc định'), t('Preferred quality when several options exist.', 'Chất lượng ưu tiên khi tải video (nếu có nhiều tùy chọn).'), sel('quality', S.set.quality, qualities())],
       ['GlobeLang', t('Language', 'Ngôn ngữ'), t('Interface language.', 'Ngôn ngữ hiển thị của ứng dụng.'), sel('lang', lang, [['vi', 'Tiếng Việt'], ['en', 'English']])],
@@ -2032,6 +2033,7 @@
       toast(!S.px.on ? t('Proxy is off. Requests connect directly.', 'Đã tắt proxy. Yêu cầu kết nối trực tiếp.') : isReal() ? t('Applied to new downloads and searches in this session.', 'Đã áp dụng cho lượt tải và tìm kiếm mới trong phiên này.') : t('Preview: nothing is sent anywhere.', 'Xem thử: không có gì được gửi đi.'), 'ok');
       render();
     },
+    'set-pasteDownload': () => { S.set.pasteDownload = !S.set.pasteDownload; store.set('zm.pasteDownload', String(S.set.pasteDownload)); render(); },
     'set-resume': () => { S.set.resume = !S.set.resume; render(); },
     'set-startup': () => { S.set.startup = !S.set.startup; render(); },
     reset: () => {
@@ -2134,15 +2136,24 @@
     else if (k.startsWith('mode-')) { const c = S.channels.find((x) => x.id === k.slice(5)); if (c) c.mode = el.value; }
     render();
   });
-  root.addEventListener('paste', (ev) => {
+  document.addEventListener('paste', (ev) => {
     const el = ev.target;
-    if (!['urlText','dq','dlgInput','gq'].includes(el.id)) return;
+    const editable = el.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"])');
+    const instant = S.page === 'downloads' && S.set.pasteDownload && !S.dlg && (!editable || el.id === 'urlText');
+    if (!instant && !['urlText','dq','dlgInput','gq'].includes(el.id)) return;
     const plain = ev.clipboardData?.getData('text/plain');
     const text = plain && linkInput(plain).urls.length ? plain : ev.clipboardData?.getData('text/html') || plain;
     if (!text) return;
     const { urls, invalid } = linkInput(text);
     if (!urls.length || invalid.length || el.id !== 'urlText' && urls.length !== 1) return;
     ev.preventDefault();
+    if (instant) {
+      analysis = null;
+      S.urlText = urls.join('; ');
+      S.err = '';
+      A.add();
+      return;
+    }
     el.setRangeText([...urls, ...invalid].join('; '), el.selectionStart, el.selectionEnd, 'end');
     el.dispatchEvent(new Event('input', { bubbles: true }));
   });
