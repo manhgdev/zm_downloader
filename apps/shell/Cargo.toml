@@ -1,6 +1,6 @@
 [package]
 name = "zm-shell"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "Desktop and mobile shell: wraps the shared web UI (apps/web) in a native WebView and runs the zm-engine behind it."
 
@@ -17,5 +17,9 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2.7"
 zm-server = { path = "../server" }
 tokio = { version = "1", features = ["net"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+drag = "2.2"

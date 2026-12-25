@@ -295,6 +295,7 @@
     PLAYER: ['The page did not expose a public media stream (usually VIP, DRM, or app-only signed playback — cookies cannot unlock this).', 'Trang phát không cung cấp luồng công khai (thường là VIP, DRM hoặc chỉ phát trong ứng dụng có chữ ký — cookie không mở được).'],
     SEPARATE_AV: ['Only silent video tracks available.', 'Nguồn chỉ trả video tách âm thanh.'], NO_AUDIO: ['No supported audio track available.', 'Không tìm thấy luồng âm thanh phù hợp.'],
     FORMAT: ['No format matches this quality. Switch quality to Auto, or try another level.', 'Không có định dạng phù hợp chất lượng này. Hãy chuyển chất lượng sang Auto, hoặc thử mức khác.'],
+    CODEC: ['This source format cannot play on this iPhone. Try another quality or source.', 'Định dạng nguồn này không phát được trên iPhone. Hãy thử chất lượng hoặc nguồn khác.'],
     MUX: ['Could not combine the media tracks. Try a different quality.', 'Không ghép được hình và tiếng. Hãy thử chất lượng khác.'],
     MEDIA_EXPIRED: ['Check the URL again to refresh the download link.', 'Kiểm tra lại URL để lấy liên kết tải mới.'],
     UNAVAILABLE: ['This item is unavailable.', 'Nội dung không còn khả dụng.'], ACCESS: ['Login required: this item is private, members-only, or truly age-gated behind a sign-in wall, so it cannot be downloaded anonymously. (IP/bot blocks use a different error — try proxy / change IP.)', 'Cần đăng nhập: nội dung riêng tư, chỉ hội viên, hoặc giới hạn tuổi thật sự đòi tài khoản — không tải ẩn danh được. (Chặn IP/bot báo lỗi khác — hãy thử proxy / đổi IP.)'],
@@ -622,10 +623,47 @@
   const sw = (act, on, label) => `<button class="switch-btn${on ? ' on' : ''}" data-act="${act}" role="switch" aria-checked="${on}" aria-label="${esc(label)}"><span class="switch-knob"></span></button>`;
   const chk = (act, on, label) => `<button class="chk-btn${on ? ' checked' : ''}" data-act="${act}" role="checkbox" aria-checked="${on}" aria-label="${esc(label)}">${on ? I.icon('Check', '#fff', 12) : ''}</button>`;
   const pageHead = (title, sub, actions = '') => `<div class="page-header"><div><h1 class="page-title">${title}</h1><p class="page-sub">${sub}</p></div><div class="header-actions">${actions}</div></div>`;
-  const VERSION = '0.2.1';
+  const VERSION = '0.2.2';
   const verOf = () => (S.srv && S.srv.version) || VERSION;
   const inApp = () => !!(S.srv && S.srv.app);
   // The app already holds the files, so "Save file" becomes "Show in folder" (hidden where the OS cannot do it).
+  const nativeInvoke = (command, args) => window.__TAURI__.core.invoke(command, args);
+  const hasNativeBridge = () => !!window.__TAURI__?.core?.invoke;
+  function openExternal(raw) {
+    let url;
+    try { url = new URL(raw); } catch { return; }
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return;
+    if (inApp() && hasNativeBridge()) {
+      nativeInvoke('open_external', { url: url.href }).catch(() => toast(t('Could not open this link.', 'Không mở được liên kết này.'), 'err'));
+    } else window.open(url.href, '_blank', 'noopener,noreferrer');
+  }
+  document.addEventListener('click', (ev) => {
+    const link = ev.target.closest?.('a[target="_blank"]');
+    if (ev.defaultPrevented || !inApp() || !hasNativeBridge() || !link || !/^https?:$/.test(new URL(link.href).protocol)) return;
+    ev.preventDefault();
+    openExternal(link.href);
+  });
+  const dragAttrs = (id) => id ? ` draggable="true" data-drag-job="${id}"` : '';
+  root.addEventListener('dragstart', (ev) => {
+    const row = ev.target.closest?.('[data-drag-job]');
+    if (!row || !ev.dataTransfer) return;
+    const id = +row.dataset.dragJob;
+    const job = S.jobs.find((j) => j.id === id && j.state === 'done');
+    if (!job) { ev.preventDefault(); return; }
+    if (inApp() && hasNativeBridge() && ['macos', 'windows'].includes(S.srv.os)) {
+      ev.preventDefault();
+      const selected = S.page === 'library'
+        ? picked(S.lib, (x) => x.id).map((x) => x.jid)
+        : picked(S.jobs, jobKey).map((x) => x.id);
+      const ids = selected.includes(id) ? selected.filter((n) => S.jobs.some((j) => j.id === n && j.state === 'done')) : [id];
+      nativeInvoke('native_drag', { ids }).catch(() => toast(t('Could not drag this file. Check that it still exists.', 'Không kéo được tệp. Hãy kiểm tra tệp còn tồn tại.'), 'err'));
+      return;
+    }
+    const url = new URL(`/api/jobs/${id}/file`, location.href).href;
+    ev.dataTransfer.effectAllowed = 'copy';
+    ev.dataTransfer.setData('DownloadURL', `${MIME[job.file?.ext] || 'application/octet-stream'}:${(job.file?.name || job.title).replace(/:/g, '_')}:${url}`);
+    ev.dataTransfer.setData('text/uri-list', url);
+  });
   const canReveal = () => inApp() && S.srv.reveal !== false;
   const REVEAL_LBL = () => t('Show in folder', 'Mở thư mục');
   // Storage card and footer: made-up numbers in Preview, the real disk in the app, your files on a public server.
@@ -970,7 +1008,7 @@
       toast(t(`Following ${add.length} channel(s).`, `Đã theo dõi ${add.length} kênh.`), 'ok');
     },
     dlinks: () => copyLinks(disSel().map((x) => safeUrl(x.url)).filter(Boolean), t('links', 'liên kết')),
-    dsite: () => { const u = safeUrl(disSel()[0] && disSel()[0].url); if (u) window.open(u, '_blank', 'noopener,noreferrer'); },
+    dsite: () => { const u = safeUrl(disSel()[0] && disSel()[0].url); if (u) openExternal(u); },
   };
 
   // The floating bar. Rebuilt only when its markup changes, so hover tooltips and the slide-up animation are not disturbed by the 1 s refresh.
@@ -1157,7 +1195,7 @@
       const lbl = run ? t('Pause', 'Tạm dừng') : j.state === 'done' ? (saves ? (inApp() ? REVEAL_LBL() : t('Save file', 'Lưu tệp')) : t('Open file', 'Mở tệp')) : j.state === 'err' ? t('Retry', 'Thử lại') : j.srv && j.state === 'queue' ? t('Cancel', 'Hủy') : t('Resume', 'Tiếp tục');
       const prioLbl = j.prio ? t('Remove priority', 'Bỏ ưu tiên') : t('Prioritize', 'Ưu tiên tải');
       const sr = selRow(jobKey(j));
-      return `<div class="table-row dl-grid${sr.cls}"${sr.attr}>
+      return `<div class="table-row dl-grid${sr.cls}"${sr.attr}${dragAttrs(j.srv && j.state === 'done' ? j.id : null)}>
         <div class="dl-chk">${selBox(jobKey(j), j.title)}</div>${rowNo(i)}
         <div class="dl-thumb">${thumbNo(i)}${mediaThumb(j, 64, 40, it, 'play')}</div>
         <div class="dl-content"><div class="truncate" style="font-weight:600" title="${esc(j.title)}">${esc(j.title)}</div>${plat(j.src)}</div>
@@ -1400,7 +1438,7 @@
     const nTab = (k) => S.lib.filter((x) => x.kind === k).length;
     selScope('library', items.map((x) => x.id));
     const ll = windowed('library', [S.lTab, S.lSrc, S.lSort, q].join('|'), items);
-    const rows = ll.rows.map((x, i) => { const sr = selRow(x.id); return `<div class="table-row lib-grid${sr.cls}${S.lSel === x.id ? ' focus' : ''}"${sr.attr} data-act="lsel" data-id="${x.id}" style="cursor:pointer">
+    const rows = ll.rows.map((x, i) => { const sr = selRow(x.id); return `<div class="table-row lib-grid${sr.cls}${S.lSel === x.id ? ' focus' : ''}"${sr.attr}${dragAttrs(x.jid)} data-act="lsel" data-id="${x.id}" style="cursor:pointer">
       <div class="lib-chk">${selBox(x.id, x.title)}</div>${rowNo(i)}
       <div class="lib-thumb">${thumbNo(i)}${mediaThumb(x, 72, 44, playableLib(x), 'libplay')}</div>
       <div class="lib-content"><div class="truncate" style="font-weight:600" title="${esc(x.title)}">${esc(x.title)}</div>
@@ -1690,14 +1728,14 @@
     if (!j || j.state !== 'done') return null;
     if (j.srv) {
       const ext = String((j.file && j.file.ext) || '').toLowerCase(), kind = playKindOf(ext);
-      return kind ? { kind, ext, mime: MIME[ext], title: j.title, src: j.src, thumb: j.thumb, url: `/api/jobs/${j.id}/file?inline=1`, save: `/api/jobs/${j.id}/file`, name: j.file.name, jid: j.id } : null;
+      return kind ? { kind, ext, mime: MIME[ext], title: j.title, src: j.src, thumb: j.thumb, url: `/api/jobs/${j.id}/file?inline=1`, save: `/api/jobs/${j.id}/file`, name: j.file.name, jid: j.id, sourceUrl: j.url } : null;
     }
     const m = j.blobUrl && /^(audio|video)\//.exec(j.mime || '');
     return m ? { kind: m[1], ext: (j.mime.split('/')[1] || '').toLowerCase(), mime: j.mime, title: j.title, src: j.src, url: j.blobUrl, save: j.blobUrl, name: `ZM-${j.title}` } : null;
   };
   const playableLib = (x) => {
     if (!x || !x.blobUrl) return null;
-    if (x.jid) { const kind = playKindOf(x.ext); return kind ? { kind, ext: x.ext, mime: MIME[x.ext], title: x.title, src: x.src, thumb: x.thumb, url: x.playUrl, save: x.blobUrl, name: x.fname, jid: x.jid } : null; }
+    if (x.jid) { const kind = playKindOf(x.ext); return kind ? { kind, ext: x.ext, mime: MIME[x.ext], title: x.title, src: x.src, thumb: x.thumb, url: x.playUrl, save: x.blobUrl, name: x.fname, jid: x.jid, sourceUrl: x.url } : null; }
     const m = /^(audio|video)\//.exec(x.res || '');
     return m ? { kind: m[1], ext: x.res.split('/')[1].toLowerCase(), mime: x.res, title: x.title, src: x.src, url: x.blobUrl, save: x.blobUrl, name: x.fname } : null;
   };
@@ -1714,8 +1752,10 @@
     player = null;
     document.removeEventListener('keydown', onKey, true);
     if (media) { media.pause(); media.removeAttribute('src'); media.load(); }
+    clearTimeout(playerTimer);
     el.remove();
   };
+  let playerTimer;
   const openPlayer = (it) => {
     closePlayer();
     const media = document.createElement(it.kind);
@@ -1727,13 +1767,29 @@
       <div class="player-head"><div style="min-width:0;flex:1"><h2 id="plTitle" class="truncate" title="${esc(it.title)}">${esc(it.title)}</h2>${plat(it.src)}</div><button class="row-act-btn" data-pl="close" aria-label="${t('Close', 'Đóng')} (Esc)" title="${t('Close', 'Đóng')} (Esc)">${I.icon('Close', 'currentColor', 13)}</button></div>
       <div class="player-stage ${it.kind}"><div class="player-cover">${it.kind === 'audio' ? (it.thumb ? `<img src="${esc(it.thumb)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : '') + I.icon('Music', '#7a8980', 44) : ''}</div></div>
       <div class="player-msg" role="alert" hidden>${app ? (canReveal() ? t(`This viewer cannot play ${String(it.ext).toUpperCase()} files. Open the folder, or use your default player.`, `Không phát được tệp ${String(it.ext).toUpperCase()} tại đây. Hãy mở thư mục hoặc mở bằng trình phát mặc định.`) : t(`This viewer cannot play ${String(it.ext).toUpperCase()} files.`, `Không phát được tệp ${String(it.ext).toUpperCase()} tại đây.`)) : t(`This browser cannot play ${String(it.ext).toUpperCase()} files. Save the file and open it in a media player.`, `Trình duyệt này không phát được tệp ${String(it.ext).toUpperCase()}. Hãy lưu tệp rồi mở bằng trình phát khác.`)}</div>
-      <div class="player-foot">${app ? (canReveal() ? `<button class="btn-outline" data-pl="open">${I.icon('Play', 'currentColor', 13)} ${t('Open with default player', 'Mở bằng trình phát mặc định')}</button><button class="btn-soft" data-pl="reveal">${I.icon('Folder', 'currentColor', 13)} ${REVEAL_LBL()}</button>` : '') : `<a class="btn-soft" data-pl="save" href="${esc(it.save)}" download="${esc(it.name || it.title)}">${I.icon('Download', 'currentColor', 13)} ${t('Save file', 'Lưu tệp')}</a>`}<button class="btn-outline" data-pl="close">${t('Close', 'Đóng')}</button></div></div>`;
+      <div class="player-foot">${it.sourceUrl ? `<button class="btn-primary" data-pl="compatible" hidden>${t('Download a compatible copy', 'Tải lại bản tương thích')}</button>` : ''}${app ? (canReveal() ? `<button class="btn-outline" data-pl="open">${I.icon('Play', 'currentColor', 13)} ${t('Open with default player', 'Mở bằng trình phát mặc định')}</button><button class="btn-soft" data-pl="reveal">${I.icon('Folder', 'currentColor', 13)} ${REVEAL_LBL()}</button>` : '') : `<a class="btn-soft" data-pl="save" href="${esc(it.save)}" download="${esc(it.name || it.title)}">${I.icon('Download', 'currentColor', 13)} ${t('Save file', 'Lưu tệp')}</a>`}<button class="btn-outline" data-pl="close">${t('Close', 'Đóng')}</button></div></div>`;
     const stage = el.querySelector('.player-stage'), msg = el.querySelector('.player-msg');
-    const fail = () => { media.pause(); media.hidden = true; msg.hidden = false; };
+    const fail = () => {
+      clearTimeout(playerTimer);
+      media.pause(); media.hidden = true; msg.hidden = false;
+      const retry = el.querySelector('[data-pl="compatible"]'); if (retry) retry.hidden = false;
+    };
+    const iphone = S.srv?.os === 'ios' || /iPhone|iPad|iPod/.test(navigator.userAgent);
+    if (iphone && it.jid && /^(mp4|m4v|webm|mov|mkv)$/.test(it.ext)) {
+      api(`/jobs/${it.jid}/probe`).then((info) => {
+        if (!el.isConnected || player?.el !== el) return;
+        if ((info.codecs || []).some((c) => ['av1', 'vp9', 'vp8', 'vorbis'].includes(c))) {
+          msg.textContent = t('This file uses a codec that may not play on this iPhone. Download a compatible H.264/AAC copy.', 'Tệp dùng codec có thể không phát được trên iPhone này. Hãy tải lại bản H.264/AAC tương thích.');
+          fail();
+        }
+      }).catch(() => {});
+    }
     if (ok) {
       media.controls = true; media.preload = 'metadata'; media.setAttribute('aria-label', it.title);
       if (it.kind === 'video') { media.playsInline = true; if (it.thumb) media.poster = it.thumb; }
       media.addEventListener('error', fail);
+      media.addEventListener('playing', () => clearTimeout(playerTimer), { once: true });
+      if (iphone) playerTimer = setTimeout(() => { if (!media.videoWidth && it.kind === 'video') fail(); }, 15000);
       media.src = it.url;
       stage.appendChild(media);
     } else msg.hidden = false;
@@ -1748,6 +1804,11 @@
     };
     el.addEventListener('click', (ev) => {
       if (ev.target === el || ev.target.closest('[data-pl="close"]')) return closePlayer();
+      if (ev.target.closest('[data-pl="compatible"]')) {
+        closePlayer();
+        void addServer([it.sourceUrl], 'Native').then((n) => { if (n) toast(t('Compatible copy queued.', 'Đã thêm bản tương thích vào hàng đợi.'), 'ok'); });
+        return;
+      }
       const b = ev.target.closest('[data-pl="reveal"],[data-pl="open"]');
       if (b) showInFolder(`/jobs/${it.jid}/${b.dataset.pl}`, b.dataset.pl);
     });
@@ -2054,7 +2115,7 @@
       }
       toast(upText().replace(/^Checked just now • |^Vừa kiểm tra xong • /, ''), S.upInfo && S.upInfo.error ? 'err' : S.upInfo && S.upInfo.configured === false ? 'warn' : 'ok');
     },
-    upopen: () => { const u = S.upInfo && S.upInfo.url; if (u) window.open(u, '_blank', 'noopener'); },
+    upopen: () => { const u = S.upInfo && S.upInfo.url; if (u) openExternal(u); },
     paste: async () => {
       // In the desktop app, read via /api/clipboard (native) so WebKit does not show a second "Paste" bubble.
       try {

@@ -92,6 +92,18 @@ fn inspect(reader: &mut BufReader<std::fs::File>) -> Result<(Family, bool, bool)
             return Err("PROTECTED");
         }
         if !track.samples.is_empty() {
+            if cfg!(target_os = "ios")
+                && matches!(
+                    track.meta.codec,
+                    container::Codec::Av1
+                        | container::Codec::Vp9
+                        | container::Codec::Vp8
+                        | container::Codec::Vorbis
+                        | container::Codec::Opus
+                )
+            {
+                return Err("CODEC");
+            }
             match track.meta.kind {
                 TrackKind::Video => video = true,
                 TrackKind::Audio => audio = true,
@@ -100,6 +112,32 @@ fn inspect(reader: &mut BufReader<std::fs::File>) -> Result<(Family, bool, bool)
     }
     reader.rewind().map_err(|_| "IO")?;
     Ok((family, video, audio))
+}
+
+/// Inspect the codecs of a finished file without decoding or modifying it.
+pub async fn codecs(path: &Path) -> Result<Vec<&'static str>> {
+    let file = std::fs::File::open(path).map_err(|_| "GONE")?;
+    tokio::task::spawn_blocking(move || {
+        let (_, tracks) = container::demux(&mut BufReader::new(file)).map_err(failure)?;
+        Ok(tracks
+            .iter()
+            .filter(|t| !t.samples.is_empty())
+            .map(|t| match t.meta.codec {
+                container::Codec::H264 => "h264",
+                container::Codec::H265 => "hevc",
+                container::Codec::Av1 => "av1",
+                container::Codec::Vp9 => "vp9",
+                container::Codec::Vp8 => "vp8",
+                container::Codec::Aac => "aac",
+                container::Codec::Opus => "opus",
+                container::Codec::Vorbis => "vorbis",
+                container::Codec::Mp3 => "mp3",
+                _ => "unknown",
+            })
+            .collect())
+    })
+    .await
+    .map_err(|_| "MUX")?
 }
 
 pub async fn verify(file: &File, expected: crate::integration::formats::Kind) -> Result<()> {

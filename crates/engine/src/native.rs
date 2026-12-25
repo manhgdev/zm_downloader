@@ -638,6 +638,8 @@ fn public_media(info: Info, source: &Url) -> Result<MediaSet> {
                 with_audio,
                 bitrate: (f.tbr.or(f.abr).unwrap_or_default() * 1000.) as u64,
                 extension,
+                vcodec: f.vcodec,
+                acodec: f.acodec,
             })
         })
         .take(300)

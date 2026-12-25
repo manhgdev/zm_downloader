@@ -1,4 +1,4 @@
-# ZM Universal Downloader 0.2.1
+# ZM Universal Downloader 0.2.2
 
 Một giao diện duy nhất (`apps/web`, responsive từ ~320 px đến 4K) cho **web**, **desktop** và **mobile**. Dán liên kết vào **Tải xuống**, giữ **Auto** / **Tải tiêu chuẩn**: engine Rust thử tải trực tiếp trước; API key chỉ là tùy chọn.
 

@@ -19,6 +19,39 @@ use tower_http::{services::ServeDir, set_header::SetResponseHeaderLayer};
 /// Builds the router (API under `/api`, static files for everything else) and
 /// starts the cleanup task. Must be called inside a Tokio runtime.
 pub fn router(cfg: config::Config) -> Router {
+    router_with_files(cfg).0
+}
+
+/// Read-only access to completed local jobs for native file operations.
+#[derive(Clone)]
+pub struct NativeFiles(std::sync::Arc<jobs::Store>);
+
+impl NativeFiles {
+    pub fn paths(&self, ids: &[usize]) -> Result<Vec<std::path::PathBuf>, &'static str> {
+        if !self.0.cfg.local {
+            return Err("LOCAL_ONLY");
+        }
+        if ids.is_empty() || ids.len() > 200 {
+            return Err("LIMIT");
+        }
+        ids.iter()
+            .map(|id| {
+                let v = self.0.get("local", *id).ok_or("NOT_FOUND")?;
+                let path = v
+                    .file
+                    .filter(|_| v.job.state == zm_core::State::Done)
+                    .ok_or("STATE")?;
+                let real = reveal::inside(&self.0.cfg.data_dir, &path)
+                    .filter(|p| p.is_file())
+                    .ok_or("GONE")?;
+                Ok(reveal::shown(&path, real))
+            })
+            .collect()
+    }
+}
+
+/// Builds the app router and a handle that resolves job IDs to finished local files.
+pub fn router_with_files(cfg: config::Config) -> (Router, NativeFiles) {
     let web = cfg.web_dir.clone();
     let store = jobs::Store::new(cfg);
     {
@@ -36,6 +69,7 @@ pub fn router(cfg: config::Config) -> Router {
         .route("/jobs", get(api::list).post(api::create))
         .route("/jobs/{id}", axum::routing::delete(api::remove))
         .route("/jobs/{id}/file", get(api::file))
+        .route("/jobs/{id}/probe", get(api::probe))
         .route("/jobs/{id}/reveal", post(api::reveal))
         .route("/jobs/{id}/open", post(api::open))
         .route("/reveal-dir", post(api::reveal_dir))
@@ -51,21 +85,22 @@ pub fn router(cfg: config::Config) -> Router {
         .layer(middleware::from_fn_with_state(store.clone(), api::session))
         // Cookie imports may be a full Netscape dump; still capped in the handler.
         .layer(axum::extract::DefaultBodyLimit::max(600 * 1024))
-        .with_state(store);
+        .with_state(store.clone());
     let header = |n: &'static str, v: &'static str| {
         SetResponseHeaderLayer::if_not_present(
             HeaderName::from_static(n),
             HeaderValue::from_static(v),
         )
     };
-    Router::new()
+    let router = Router::new()
         .nest("/api", api)
         .fallback_service(ServeDir::new(web).append_index_html_on_directories(true))
         // WebView otherwise keeps a stale app.js across rebuilds on the fixed loopback port.
         .layer(header("cache-control", "no-store"))
         .layer(header("x-content-type-options", "nosniff"))
         .layer(header("referrer-policy", "strict-origin-when-cross-origin"))
-        .layer(header("x-frame-options", "DENY"))
+        .layer(header("x-frame-options", "DENY"));
+    (router, NativeFiles(store))
 }
 
 /// Binds `bind` and serves `router` until `shutdown` resolves.
@@ -89,4 +124,27 @@ pub async fn serve_on(
     )
     .with_graceful_shutdown(shutdown)
     .await
+}
+
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+    #[tokio::test]
+    async fn native_files_resolve_only_completed_local_jobs() {
+        let dir = std::env::temp_dir().join(format!("zm-native-files-{}", uuid::Uuid::new_v4()));
+        let folder = dir.join("7/1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("ZM-clip-Auto-0123456789.mp4");
+        std::fs::write(&path, b"local fixture").unwrap();
+        let (_, files) = router_with_files(config::Config::local(".".into(), dir.clone()));
+        assert_eq!(
+            files.paths(&[7]).unwrap(),
+            vec![path.canonicalize().unwrap()]
+        );
+        assert_eq!(files.paths(&[]), Err("LIMIT"));
+        assert_eq!(files.paths(&[999]), Err("NOT_FOUND"));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(files.paths(&[7]), Err("GONE"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

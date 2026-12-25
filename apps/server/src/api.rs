@@ -547,6 +547,24 @@ fn span(header: Option<&str>, len: u64) -> Span {
     }
 }
 
+/// Codec information for an owned finished file, used by the mobile player.
+pub async fn probe(
+    State(store): State<Shared>,
+    axum::Extension(c): axum::Extension<Client>,
+    Path(id): Path<usize>,
+) -> Response {
+    let Some(v) = store.get(&c.sid, id) else {
+        return err(StatusCode::NOT_FOUND, "NOT_FOUND");
+    };
+    let Some(path) = v.file.filter(|_| v.job.state == JobState::Done) else {
+        return err(StatusCode::CONFLICT, "STATE");
+    };
+    match zm_engine::tracks::codecs(&path).await {
+        Ok(codecs) => Json(json!({ "codecs": codecs })).into_response(),
+        Err(code) => err(StatusCode::UNPROCESSABLE_ENTITY, code),
+    }
+}
+
 /// Streams a finished file. `?inline=1` lets the browser play it in place; `Range` requests make seeking work.
 pub async fn file(
     State(store): State<Shared>,

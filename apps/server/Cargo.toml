@@ -1,6 +1,6 @@
 [package]
 name = "zm-server"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "Web server: serves apps/web and runs the zm-engine downloads behind a small JSON API."
 

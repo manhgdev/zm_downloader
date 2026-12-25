@@ -1,7 +1,17 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The shared web UI talks to the local engine over HTTP, so it needs no native permissions.",
-  "windows": ["main"],
-  "permissions": []
+  "description": "Allow the bundled loopback UI to open public links and drag completed local jobs.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-open-external",
+    "allow-native-drag"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*"
+    ]
+  }
 }

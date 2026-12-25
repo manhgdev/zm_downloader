@@ -4,7 +4,8 @@
 //! drift apart. The engine runs on the device, so nothing is uploaded.
 use std::path::PathBuf;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
-use zm_server::{config::Config, router, serve_on};
+mod native;
+use zm_server::{config::Config, router_with_files, serve_on};
 
 /// Finds the bundled `web` folder; falls back to the repository copy in dev.
 #[cfg(desktop)]
@@ -71,6 +72,15 @@ fn open_externally(url: &tauri::Url) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
+        .invoke_handler(tauri::generate_handler![
+            native::open_external,
+            native::native_drag
+        ])
         .setup(|app| {
             let cfg = Config::local(web_dir(app)?, data_dir(app));
             // A stable port keeps the page's own storage (language) between launches; fall back to any free one.
@@ -81,8 +91,13 @@ pub fn run() {
                 }
             })?;
             let port = listener.local_addr()?.port();
+            let (router, files) = tauri::async_runtime::block_on(async { router_with_files(cfg) });
+            app.manage(native::Bridge {
+                origin: format!("http://127.0.0.1:{port}"),
+                files,
+            });
             tauri::async_runtime::spawn(async move {
-                let _ = serve_on(listener, router(cfg), std::future::pending()).await;
+                let _ = serve_on(listener, router, std::future::pending()).await;
             });
             let url = format!("http://127.0.0.1:{port}/").parse()?;
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
@@ -91,6 +106,7 @@ pub fn run() {
             let window = window
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(360.0, 560.0)
+                .disable_drag_drop_handler()
                 .on_new_window(|url, _| {
                     open_externally(&url);
                     tauri::webview::NewWindowResponse::Deny

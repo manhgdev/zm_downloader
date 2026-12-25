@@ -163,6 +163,7 @@ pub fn can_fallback(code: &str) -> bool {
             | "SEPARATE_AV"
             | "FORMAT"
             | "MUX"
+            | "CODEC"
             | "CONNECT"
             | "NET"
             | "DNS"
@@ -336,7 +337,7 @@ async fn download_resolved(
         {
             Err(
                 e @ ("404" | "410" | "FORMAT" | "CONNECT" | "NET" | "SIZE" | "SERVER" | "TIMEOUT"
-                | "NO_AUDIO" | "MUX" | "401" | "403"),
+                | "NO_AUDIO" | "MUX" | "CODEC" | "401" | "403"),
             ) if f.kind != Kind::Image => last = e,
             other => return other,
         }

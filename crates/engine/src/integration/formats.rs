@@ -21,6 +21,8 @@ pub struct Format {
     pub bitrate: u64,
     pub with_audio: Option<bool>,
     pub extension: String,
+    pub vcodec: String,
+    pub acodec: String,
 }
 
 /// Bytes declared by the media URL (`clen` on googlevideo, etc.), when present.
@@ -32,6 +34,23 @@ pub fn declared_len(url: &Url) -> Option<u64> {
 }
 
 impl Format {
+    /// Prefer broadly decodable H.264/AAC media. A .mp4 suffix alone says
+    /// nothing about whether older iPhones can decode the video track.
+    pub fn compatibility(&self) -> u8 {
+        let video = self.vcodec.to_ascii_lowercase();
+        let audio = self.acodec.to_ascii_lowercase();
+        let unknown = |s: &str| s.is_empty() || s == "unknown" || s == "none";
+        let avc = video.starts_with("avc") || video.starts_with("h264");
+        let aac = audio.starts_with("mp4a") || audio.starts_with("aac");
+        if (!unknown(&video) && !avc) || (!unknown(&audio) && !aac) {
+            return 0;
+        }
+        if avc || (self.kind == Kind::Audio && aac) {
+            return 2;
+        }
+        1
+    }
+
     /// True when the CDN declares a size within the engine transfer cap, or
     /// when size is unknown (progressive hosts without `clen`).
     pub fn within_limit(&self) -> bool {
@@ -258,6 +277,12 @@ fn to_format(v: &Value, cfg: &Config) -> Option<Format> {
         bitrate,
         with_audio,
         extension,
+        vcodec: string(&v["vcodec"])
+            .or_else(|| string(&v["videoCodec"]))
+            .unwrap_or_default(),
+        acodec: string(&v["acodec"])
+            .or_else(|| string(&v["audioCodec"]))
+            .unwrap_or_default(),
     })
 }
 pub fn parse(data: &Value, cfg: &Config, original: &Url) -> Result<MediaSet> {
@@ -351,13 +376,17 @@ impl MediaSet {
                         f.extension.as_str(),
                         "mp4" | "m4v" | "webm" | "mov" | "m3u8"
                     )
-                    && complete.is_none_or(|c| bound.rank(c.height) < bound.rank(f.height))
+                    && complete.is_none_or(|c| {
+                        (c.compatibility(), bound.rank(c.height))
+                            < (f.compatibility(), bound.rank(f.height))
+                    })
             })
             .collect::<Vec<_>>();
         // Prefer progressive/DASH (mp4/webm) over HLS: googlevideo Range fill is
         // far faster than m3u8 segment download on YouTube.
         videos.sort_by_key(|f| {
             std::cmp::Reverse((
+                f.compatibility(),
                 bound.rank(f.height),
                 f.extension != "m3u8",
                 f.extension == "mp4",
@@ -389,6 +418,7 @@ impl MediaSet {
                         (
                             !f.quality.to_ascii_lowercase().contains("dub"),
                             !f.quality.to_ascii_lowercase().contains("drc"),
+                            f.compatibility(),
                             matched,
                             video.url.origin() == f.url.origin(),
                             f.bitrate,
@@ -417,6 +447,7 @@ impl MediaSet {
                     f.kind != Kind::Audio,
                     f.kind == Kind::Video && f.with_audio != Some(true),
                     if f.height == 0 { u64::MAX } else { f.height },
+                    std::cmp::Reverse(f.compatibility()),
                     std::cmp::Reverse(f.bitrate),
                 )
             });
@@ -467,6 +498,7 @@ impl MediaSet {
             std::cmp::Reverse((
                 within,
                 f.with_audio == Some(true),
+                f.compatibility(),
                 resolution,
                 f.extension != "m3u8",
                 f.quality.to_ascii_lowercase().contains("hd"),
@@ -489,6 +521,25 @@ mod tests {
             &Url::parse(super::super::config::YOUTUBE_EXAMPLE).unwrap(),
         )
         .unwrap()
+    }
+    #[test]
+    fn prefer_h264_aac_over_av1_and_hevc_in_mp4() {
+        let media = set(json!({"medias":[
+            {"url":"https://cdn.example/av1.mp4","type":"video_with_audio","height":2160,"vcodec":"av01.0.08M.08","acodec":"mp4a.40.2"},
+            {"url":"https://cdn.example/hevc.mp4","type":"video_with_audio","height":1080,"vcodec":"h265","acodec":"aac"},
+            {"url":"https://cdn.example/avc.mp4","type":"video_with_audio","height":1080,"vcodec":"avc1.640028","acodec":"mp4a.40.2"}
+        ]}));
+        assert!(media.choices("Auto").unwrap()[0].url.path().contains("avc"));
+        assert!(media.adaptive("Auto").is_empty());
+        let adaptive = set(json!({"medias":[
+            {"url":"https://cdn.example/av1.mp4","type":"video_only","height":2160,"vcodec":"av1"},
+            {"url":"https://cdn.example/h264.mp4","type":"video_only","height":1080,"vcodec":"h264"},
+            {"url":"https://cdn.example/a.opus","type":"audio","acodec":"opus","extension":"webm","bitrate":192000},
+            {"url":"https://cdn.example/a.m4a","type":"audio","acodec":"aac","extension":"m4a","bitrate":128000}
+        ]}));
+        let pairs = adaptive.adaptive("Auto");
+        assert!(pairs[0].0.url.path().contains("h264"));
+        assert_eq!(pairs[0].1.acodec, "aac");
     }
     #[test]
     fn avoid_silent_and_choose_audio() {

@@ -76,6 +76,8 @@ fn candidate(item: &str, f: &Value) -> Option<Format> {
         bitrate: size / 1024,
         with_audio: Some(true),
         extension: ext,
+        vcodec: String::new(),
+        acodec: String::new(),
     })
 }
 
