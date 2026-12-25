@@ -100,8 +100,12 @@ pub fn run() {
                 let _ = serve_on(listener, router, std::future::pending()).await;
             });
             let url = format!("http://127.0.0.1:{port}/").parse()?;
+            let origin = format!("http://127.0.0.1:{port}");
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
-                .title("ZM Universal Downloader");
+                .title("ZM Universal Downloader")
+                // Dropping a local file back into the WebView must not replace the UI.
+                // Public source links open through the native opener instead.
+                .on_navigation(move |url| url.origin().ascii_serialization() == origin);
             #[cfg(desktop)]
             let window = window
                 .inner_size(1280.0, 820.0)
