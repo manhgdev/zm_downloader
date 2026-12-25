@@ -26,7 +26,7 @@ fn public_url(raw: &str) -> Result<tauri::Url, String> {
 }
 
 #[tauri::command]
-pub fn open_external(
+pub async fn open_external(
     window: tauri::WebviewWindow,
     bridge: tauri::State<'_, Bridge>,
     url: String,
