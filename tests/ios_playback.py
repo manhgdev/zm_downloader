@@ -44,6 +44,9 @@ with tempfile.TemporaryDirectory(prefix="zm-ios-player-") as temp:
             browser = p.webkit.launch()
             context = browser.new_context(**p.devices["iPhone 13"])
             context.add_init_script("localStorage.setItem('zm.mode','real');localStorage.setItem('zm.lang','en')")
+            # Model an iPhone without AV1 decoding. H.264 still uses the real decoder.
+            context.add_init_script("""const realCanPlay=HTMLMediaElement.prototype.canPlayType;
+            HTMLMediaElement.prototype.canPlayType=function(type){return type.includes('av01')?'':realCanPlay.call(this,type)};""")
             page = context.new_page()
             errors = []
             page.on("pageerror", lambda e: errors.append(str(e)))

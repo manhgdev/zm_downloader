@@ -22,7 +22,7 @@ jobs = [{"id": i, "title": f"Clip {i}", "source": "YouTube", "url": f"https://ex
 def mock(route, os):
     path = route.request.url.split("/api/")[-1]
     if path == "health":
-        data = {"ok": True, "app": True, "os": os, "reveal": os == "macos", "dir": "/Downloads/ZM", "version": "0.2.1", "limits": {}}
+        data = {"ok": True, "app": True, "os": os, "reveal": os == "macos", "dir": "/Downloads/ZM", "version": "0.2.2", "limits": {}}
     elif path == "jobs":
         data = {"jobs": jobs}
     elif path == "discover":

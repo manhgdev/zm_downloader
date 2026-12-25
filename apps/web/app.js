@@ -295,7 +295,6 @@
     PLAYER: ['The page did not expose a public media stream (usually VIP, DRM, or app-only signed playback — cookies cannot unlock this).', 'Trang phát không cung cấp luồng công khai (thường là VIP, DRM hoặc chỉ phát trong ứng dụng có chữ ký — cookie không mở được).'],
     SEPARATE_AV: ['Only silent video tracks available.', 'Nguồn chỉ trả video tách âm thanh.'], NO_AUDIO: ['No supported audio track available.', 'Không tìm thấy luồng âm thanh phù hợp.'],
     FORMAT: ['No format matches this quality. Switch quality to Auto, or try another level.', 'Không có định dạng phù hợp chất lượng này. Hãy chuyển chất lượng sang Auto, hoặc thử mức khác.'],
-    CODEC: ['This source format cannot play on this iPhone. Try another quality or source.', 'Định dạng nguồn này không phát được trên iPhone. Hãy thử chất lượng hoặc nguồn khác.'],
     MUX: ['Could not combine the media tracks. Try a different quality.', 'Không ghép được hình và tiếng. Hãy thử chất lượng khác.'],
     MEDIA_EXPIRED: ['Check the URL again to refresh the download link.', 'Kiểm tra lại URL để lấy liên kết tải mới.'],
     UNAVAILABLE: ['This item is unavailable.', 'Nội dung không còn khả dụng.'], ACCESS: ['Login required: this item is private, members-only, or truly age-gated behind a sign-in wall, so it cannot be downloaded anonymously. (IP/bot blocks use a different error — try proxy / change IP.)', 'Cần đăng nhập: nội dung riêng tư, chỉ hội viên, hoặc giới hạn tuổi thật sự đòi tài khoản — không tải ẩn danh được. (Chặn IP/bot báo lỗi khác — hãy thử proxy / đổi IP.)'],
@@ -1778,7 +1777,8 @@
     if (iphone && it.jid && /^(mp4|m4v|webm|mov|mkv)$/.test(it.ext)) {
       api(`/jobs/${it.jid}/probe`).then((info) => {
         if (!el.isConnected || player?.el !== el) return;
-        if ((info.codecs || []).some((c) => ['av1', 'vp9', 'vp8', 'vorbis'].includes(c))) {
+        const types = { av1: 'video/mp4; codecs="av01.0.08M.08"', vp9: 'video/webm; codecs="vp09.00.10.08"', vp8: 'video/webm; codecs="vp8"', vorbis: 'audio/ogg; codecs="vorbis"' };
+        if ((info.codecs || []).some((c) => types[c] && !media.canPlayType(types[c]))) {
           msg.textContent = t('This file uses a codec that may not play on this iPhone. Download a compatible H.264/AAC copy.', 'Tệp dùng codec có thể không phát được trên iPhone này. Hãy tải lại bản H.264/AAC tương thích.');
           fail();
         }

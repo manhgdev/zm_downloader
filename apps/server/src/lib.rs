@@ -138,8 +138,8 @@ mod native_tests {
         std::fs::write(&path, b"local fixture").unwrap();
         let (_, files) = router_with_files(config::Config::local(".".into(), dir.clone()));
         assert_eq!(
-            files.paths(&[7]).unwrap(),
-            vec![path.canonicalize().unwrap()]
+            files.paths(&[7]).unwrap()[0].canonicalize().unwrap(),
+            path.canonicalize().unwrap()
         );
         assert_eq!(files.paths(&[]), Err("LIMIT"));
         assert_eq!(files.paths(&[999]), Err("NOT_FOUND"));

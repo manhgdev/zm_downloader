@@ -92,18 +92,6 @@ fn inspect(reader: &mut BufReader<std::fs::File>) -> Result<(Family, bool, bool)
             return Err("PROTECTED");
         }
         if !track.samples.is_empty() {
-            if cfg!(target_os = "ios")
-                && matches!(
-                    track.meta.codec,
-                    container::Codec::Av1
-                        | container::Codec::Vp9
-                        | container::Codec::Vp8
-                        | container::Codec::Vorbis
-                        | container::Codec::Opus
-                )
-            {
-                return Err("CODEC");
-            }
             match track.meta.kind {
                 TrackKind::Video => video = true,
                 TrackKind::Audio => audio = true,

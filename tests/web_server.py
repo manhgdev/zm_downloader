@@ -787,7 +787,7 @@ with sync_playwright() as pw:
             page.locator(".discover-toolbar").first.wait_for(timeout=5000)
         page.wait_for_timeout(100)
         preview[key] = page.evaluate(SIG)
-        assert page.locator(".storage-card").count() == 1 and "ZM · v0.2.1" in page.locator(".ver-mini").inner_text(), key
+        assert page.locator(".storage-card").count() == 1 and f"ZM · v{json.loads((ROOT / 'apps/shell/tauri.conf.json').read_text())['version']}" in page.locator(".ver-mini").inner_text(), key
 
     page.goto(BASE + "/#downloads")
     page.locator('[data-act="mode"]').click()
