@@ -5531,7 +5531,7 @@ dependencies = [
 
 [[package]]
 name = "zm-engine"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -5559,7 +5559,7 @@ dependencies = [
 
 [[package]]
 name = "zm-server"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "axum",
@@ -5582,7 +5582,7 @@ dependencies = [
 
 [[package]]
 name = "zm-shell"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "drag",
  "tauri",

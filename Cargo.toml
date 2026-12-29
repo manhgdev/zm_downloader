@@ -2,3 +2,13 @@
 resolver = "3"
 members = ["apps/server", "apps/shell", "crates/core", "crates/engine"]
 default-members = ["apps/shell"]
+
+# Bound local development storage. Use a custom profile when full debug symbols are needed.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+# Bound local development storage. Use a custom profile when full debug symbols are needed.
+[profile.test]
+debug = "line-tables-only"
+incremental = false

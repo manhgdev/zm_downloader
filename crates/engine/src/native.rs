@@ -624,7 +624,12 @@ fn public_media(info: Info, source: &Url) -> Result<MediaSet> {
             };
             let with_audio =
                 crate::integration::formats::refine_audio(&url, &extension, kind, with_audio);
-            let height = u64::from(f.height.unwrap_or(0));
+            // Quality labels follow the short side, so a 1080x1920 Short is "1080p"
+            // (the H.264 rung) instead of "1920p" being skipped for a 1080p request.
+            let height = match (f.width, f.height) {
+                (Some(w), Some(h)) if w > 0 && h > 0 => u64::from(w.min(h)),
+                (_, h) => u64::from(h.unwrap_or(0)),
+            };
             let quality = if height > 0 {
                 format!("{height}p")
             } else {
@@ -694,7 +699,14 @@ pub async fn listing(url: Url) -> Result<Playlist> {
     Ok(list)
 }
 pub async fn post_listing(url: Url) -> Result<(Playlist, Option<&'static str>)> {
-    let result = extract(url, 24, "Auto").await?;
+    collection_listing(url, 24).await
+}
+
+pub(crate) async fn collection_listing(
+    url: Url,
+    limit: usize,
+) -> Result<(Playlist, Option<&'static str>)> {
+    let result = extract(url, limit.clamp(2, 1000), "Auto").await?;
     let playlist = match result.content {
         Extracted::Playlist(list) => list,
         Extracted::Video(info) => Playlist {

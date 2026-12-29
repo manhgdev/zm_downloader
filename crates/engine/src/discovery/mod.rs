@@ -556,3 +556,8 @@ mod routing_tests {
         assert_eq!(post_source("http://www.tiktok.com/x"), Err("HTTPS"));
     }
 }
+
+mod collection;
+pub use collection::collection;
+mod bili_collection;
+pub use bili_collection::bilibili_subtitle;

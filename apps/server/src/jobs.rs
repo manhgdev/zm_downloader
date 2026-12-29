@@ -1,7 +1,7 @@
 //! Job store plus the worker that drives `zm-engine` transfers. Every job is recorded in
 //! `library.json`, so the list survives a restart: finished downloads come back as they were and
 //! transfers that were still running come back as `INTERRUPTED` (retry resumes from scratch).
-use crate::config::Config;
+use crate::{collection_export::Export, config::Config};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
@@ -20,6 +20,7 @@ use zm_engine::{
 };
 
 pub struct Entry {
+    export: Option<Export>,
     pub job: Job,
     pub owner: String,
     pub ip: IpAddr,
@@ -124,6 +125,7 @@ fn open(s: State) -> bool {
 
 /// What a visitor asked for.
 pub struct NewJob {
+    pub export: Option<Export>,
     pub url: url::Url,
     pub quality: &'static str,
     pub route: Route,
@@ -148,11 +150,13 @@ pub struct View {
 const LIBRARY: &str = "library.json";
 /// Longest title kept for a job.
 const TITLE_CHARS: usize = 160;
-const QUALITIES: [&str; 6] = ["Auto", "4K", "1080p", "720p", "480p", "Audio"];
+use zm_engine::integration::formats::QUALITY as QUALITIES;
 
 /// A job as stored in `library.json`.
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    export: Option<Export>,
     /// `done`, `failed`, `cancelled` or `open` (queued / running / paused when the app stopped).
     #[serde(default = "done")]
     state: String,
@@ -206,6 +210,7 @@ impl Saved {
             return None;
         }
         Some(Self {
+            export: e.export.clone(),
             state: state.into(),
             code,
             id: e.job.id,
@@ -240,11 +245,12 @@ impl Saved {
         let titled = self.titled || state == State::Done;
         let route = match self.route.as_str() {
             "Native" => Route::Native,
-            "Direct" => Route::Direct,
+            "Direct" | "HTTPS" => Route::Direct,
             "Autolink" => Route::Autolink,
             _ => Route::Auto,
         };
         Some(Entry {
+            export: self.export,
             job: Job {
                 id: self.id,
                 title: self.title,
@@ -386,6 +392,7 @@ fn adopt(id: usize, dir: &std::path::Path) -> Option<Entry> {
         .map_or_else(now, |d| d.as_secs());
     let stem = file.file_stem()?.to_str()?;
     Some(Entry {
+        export: None,
         job: Job {
             id,
             title: clean_title(stem),
@@ -466,10 +473,10 @@ impl Store {
         }
     }
     /// Writes the finished downloads to disk (atomically). Call after any change to them.
-    fn persist(&self) {
-        let saved: Vec<Saved> = self.lock().jobs.values().filter_map(Saved::of).collect();
+    pub(crate) fn persist(&self) {
         static WRITE: Mutex<()> = Mutex::new(());
         let _guard = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let saved: Vec<Saved> = self.lock().jobs.values().filter_map(Saved::of).collect();
         let file = self.cfg.data_dir.join(LIBRARY);
         let tmp = file.with_extension("json.tmp");
         if let Ok(json) = serde_json::to_vec(&saved)
@@ -578,8 +585,17 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn create(self: &Arc<Self>, owner: &str, ip: IpAddr, new: NewJob) -> View {
+        let view = self.create_in_batch(owner, ip, new);
+        self.persist();
+        view
+    }
+
+    // The HTTP handler persists once per admitted batch, before returning its receipt.
+    pub(crate) fn create_in_batch(self: &Arc<Self>, owner: &str, ip: IpAddr, new: NewJob) -> View {
         let NewJob {
+            export,
             url,
             quality,
             route,
@@ -603,6 +619,7 @@ impl Store {
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Media");
             let entry = Entry {
+                export,
                 job: Job {
                     id,
                     title: title
@@ -644,7 +661,6 @@ impl Store {
             let view = g.jobs.get(&id).map(|e| self.view(&g, e));
             (view, wait)
         };
-        self.persist();
         let (view, wait) = view;
         if let Some(w) = wait {
             self.spawn(id, w);
@@ -754,6 +770,22 @@ impl Store {
         };
         let me = self.clone();
         tokio::spawn(async move {
+            // Large imports should not trigger thousands of simultaneous metadata requests.
+            static TITLES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+            let Ok(_permit) = TITLES.acquire().await else {
+                return;
+            };
+            if !me
+                .lock()
+                .jobs
+                .get(&id)
+                .is_some_and(|e| !e.titled && e.job.state != State::Cancelled)
+            {
+                if let Some(e) = me.lock().jobs.get_mut(&id) {
+                    e.resolving = false;
+                }
+                return;
+            }
             let found = net::with_proxy(proxy, zm_engine::title::lookup(&url)).await;
             {
                 let mut g = me.lock();
@@ -784,7 +816,13 @@ impl Store {
             .lock()
             .jobs
             .values()
-            .filter(|e| e.owner == owner && !e.titled && !e.resolving && !open(e.job.state))
+            .filter(|e| {
+                e.owner == owner
+                    && !e.titled
+                    && !e.resolving
+                    && !open(e.job.state)
+                    && e.job.state != State::Cancelled
+            })
             .map(|e| e.job.id)
             .collect();
         for id in ids {
@@ -851,7 +889,7 @@ impl Store {
             id,
             run,
         };
-        let (job, provider, proxy, ctl) = {
+        let (job, provider, proxy, ctl, export) = {
             let mut g = self.lock();
             let Some(e) = g.jobs.get_mut(&id).filter(|e| e.run == run) else {
                 return;
@@ -867,6 +905,7 @@ impl Store {
                 e.provider.clone(),
                 e.proxy.clone(),
                 e.ctl.clone(),
+                e.export.clone(),
             )
         };
         let dir = self.cfg.data_dir.join(id.to_string()).join(run.to_string());
@@ -879,6 +918,8 @@ impl Store {
         }
         let (tx, meter) = watch::channel::<Meter>((0, None));
         let use_api = job.route == zm_core::source::Route::Auto || job.route.can_use_api(&job.url);
+        let mut export_job = job.clone();
+        let export_proxy = proxy.clone();
         let auth = self.auth_cookies();
         let transfer = auth::with_auth(
             auth,
@@ -920,6 +961,29 @@ impl Store {
                 }
             }
         };
+        if self.cfg.local
+            && let (Some(export), Ok(path)) = (export, &outcome)
+        {
+            if let Some(e) = self.lock().jobs.get(&id) {
+                export_job.title.clone_from(&e.job.title);
+            }
+            let work = export.write(
+                &self.cfg.data_dir,
+                path,
+                &export_job,
+                thumb.as_ref().map(|u| u.as_str()),
+            );
+            if !matches!(
+                tokio::time::timeout(Duration::from_secs(20), net::with_proxy(export_proxy, work))
+                    .await,
+                Ok(Ok(()))
+            ) {
+                tracing::warn!(
+                    id,
+                    "collection export incomplete, keeping original library file"
+                );
+            }
+        }
         let size = outcome
             .as_ref()
             .ok()
@@ -1092,6 +1156,7 @@ mod tests {
 
     fn job(url: url::Url) -> NewJob {
         NewJob {
+            export: None,
             url,
             quality: "Auto",
             route: Route::Direct,
@@ -1119,6 +1184,7 @@ mod tests {
         g.jobs.insert(
             id,
             Entry {
+                export: None,
                 job: Job {
                     id,
                     title: n.to_string(),

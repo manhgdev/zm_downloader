@@ -1,4 +1,4 @@
-# ZM Universal Downloader 0.2.2
+# ZM Universal Downloader 0.3.0
 
 Một giao diện duy nhất (`apps/web`, responsive từ ~320 px đến 4K) cho **web**, **desktop** và **mobile**. Dán liên kết vào **Tải xuống**, giữ **Auto** / **Tải tiêu chuẩn**: engine Rust thử tải trực tiếp trước; API key chỉ là tùy chọn.
 
@@ -7,6 +7,8 @@ Một giao diện duy nhất (`apps/web`, responsive từ ~320 px đến 4K) cho
 *Cùng một UI cho web, app desktop (Tauri WebView) và mobile. Ảnh: chế độ Xem thử với hàng đợi mẫu (đang tải / tạm dừng / xong / lỗi / hàng đợi).*
 
 ## Tính năng chính
+
+- **[Tải hàng loạt và tải kênh](docs/collections.md)** — nhập TXT/CSV, quét kênh và playlist, lọc, chọn tải, theo dõi, xuất Collections và tiện ích Browser Capture tùy chọn cho Chrome/Edge.
 
 - **Một codebase UI** — sửa `apps/web` một lần là web + desktop + mobile cùng đổi
 - **Tải xuống** — Auto / Native / HTTPS / Autolink; chất lượng hoặc chỉ Audio; dán văn bản, Markdown, HTML hoặc tên miền. Tách bằng khoảng trắng, xuống dòng, dấu phẩy hoặc `;`. App loại trùng và gửi từng lô tối đa 20 link.

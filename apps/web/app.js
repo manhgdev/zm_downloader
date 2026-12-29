@@ -116,12 +116,13 @@
   const CH_KEY = 'zm.following';
   const loadChannels = () => { try { const v = JSON.parse(store.get(CH_KEY) || '[]'); return Array.isArray(v) ? v.filter((c) => c && /^c[\w-]+$/.test(c.id) && typeof c.name === 'string').map((c) => ({
     ...c, cat: Array.isArray(c.cat) && c.cat.length === 2 ? c.cat : ['—', '—'],
+    pending: Array.isArray(c.pending) ? c.pending.filter(x => x && typeof x.url === 'string') : [],
     seen: Array.isArray(c.seen) ? c.seen.slice(0, 80) : undefined,
     items: Array.isArray(c.items) ? c.items.slice(0, 20) : [],
   })) : []; } catch { return []; } };
   const FOLLOW_PREF = 'zm.following.prefs';
   const followID = () => 'c' + Array.from(crypto.getRandomValues(new Uint32Array(4)), (n) => n.toString(16).padStart(8, '0')).join('');
-  const followFreq = (n) => [5, 15, 30, 60].includes(+n) ? +n : 15;
+  const followFreq = (n) => [5, 15, 30, 60, 360, 1440].includes(+n) ? +n : 15;
   const loadFollowPrefs = () => {
     try { const p = JSON.parse(store.get(FOLLOW_PREF) || '{}') || {}; S.autoSync = p.autoSync !== false; S.freq = followFreq(p.freq); }
     catch { S.autoSync = true; S.freq = 15; }
@@ -145,8 +146,8 @@
     if (!u || !['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(u.hostname)) return '';
     const list = u.searchParams.get('list');
     if (list && /^[\w-]{8,100}$/.test(list) && ['/playlist', '/watch'].includes(u.pathname)) return 'https://www.youtube.com/playlist?list=' + list;
-    const m = u.pathname.match(/^\/(@[\w.%~-]+|(?:channel|user|c)\/[\w.%~-]+)(?:\/(?:featured|videos))?\/?$/i);
-    return m ? 'https://www.youtube.com/' + m[1] + '/videos' : '';
+    const m = u.pathname.match(/^\/(@[\w.%~-]+|(?:channel|user|c)\/[\w.%~-]+)(?:\/(?:featured|videos|shorts|streams))?\/?$/i);
+    return m ? 'https://www.youtube.com/' + m[1] + (u.pathname.match(/\/(shorts|streams)\/?$/i)?.[0].replace(/\/$/, '') || '/videos') : '';
   };
   const youtubeVideo = (raw) => {
     const u = followURL(raw);
@@ -173,11 +174,11 @@
     const anchor = entries.findIndex((x) => was.has(x.id));
     const displayed = new Set((c.items || []).map((x) => x.id));
     const playlist = youtubeCollection(c.url).includes('/playlist?');
-    const added = (!was.size ? [] : !youtubeCollection(c.url) ? entries : anchor < 0 ? [] : playlist ? entries : entries.slice(0, anchor))
+    const added = (!was.size || anchor < 0 ? [] : playlist || !youtubeCollection(c.url) ? entries : entries.slice(0, anchor))
       .filter((x) => !was.has(x.id) && !displayed.has(x.id));
     c.items = added.concat(c.items || []).slice(0, 20);
     c.seen = [...new Set([...dedup].slice(0, 80).concat(c.seen || []))].slice(0, 80);
-    return { count: added.length, reset: was.size > 0 && anchor < 0 };
+    return { added, count: added.length, reset: was.size > 0 && anchor < 0 };
   };
   let followBusy = false, followNext = 0, followManual = false;
   const scanFollowing = async (force = false) => {
@@ -192,15 +193,36 @@
     const refresh = () => { if (S.page === 'following' && canRefresh() && !S.dlg) render(); };
     if (!c) { if (followManual) { followManual = false; refresh(); } return; }
     const url = scanUrl(c.url);
+    const generation = c.scanGeneration;
     followBusy = true; followNext = now + 5000;
     c.scanAt = now; saveFollowing(); refresh();
     try {
-      // Native discovery only: no API-key fallback, no enqueue and no account actions.
-      const r = await api('/discover', 'POST', { source: 'All', q: url, route: 'native' });
-      if (!isReal() || !S.channels.includes(c) || scanUrl(c.url) !== url) return;
+      // Only an explicit per-channel opt-in may enqueue new results.
+      const auto = c.autoDownload === true;
+      const collection = ['TikTok','Douyin','Instagram','Facebook','Bilibili'].includes(platformOf(new URL(url)));
+      const r = collection ? await api('/collections','POST',{url,limit:80})
+        : await api('/discover', 'POST', { source: 'All', q: url, offset: 0, route: 'native' });
+      if (!isReal() || !S.channels.includes(c) || scanUrl(c.url) !== url || c.scanGeneration !== generation) return;
       const result = applyFollowingScan(c, Array.isArray(r?.items) ? r.items : []);
       c.scanError = result ? '' : 'NO_MEDIA';
       if (result) { c.lastOK = Date.now(); c.rebased = result.reset; }
+      if (auto && c.autoDownload && result && !result.reset && !followMemoryOnly) {
+        const known = bulk.known();
+        const pending = [...(c.pending || []), ...result.added].filter(x => {
+          const id = bulk.key(x.url);
+          return id && !known.has(id) && known.add(id);
+        });
+        c.pending = pending;
+        saveFollowing();
+        if (pending.length) {
+          const active = () => S.channels.includes(c) && c.autoDownload && c.scanGeneration === generation && scanUrl(c.url) === url && (S.autoSync || followManual);
+          const r = await bulk.enqueue(pending,qualityOf(),null,active);
+          if (active()) {
+            c.pending = pending.filter(x => !r.accepted.has(bulk.key(x.url)));
+            if (r.bad) c.scanError = r.first || 'CONNECT';
+          }
+        }
+      }
     } catch (e) {
       if (isReal() && S.channels.includes(c) && scanUrl(c.url) === url) c.scanError = e.code || 'CONNECT';
     } finally { followBusy = false; saveFollowing(); refresh(); }
@@ -323,9 +345,9 @@
   // Where an anonymous download often fails (login wall, bot check, DRM): Discover says so before you try.
   const RISKY = new Set(['Facebook', 'Instagram', 'Threads', 'X', 'Pinterest', 'Reddit', 'Telegram', 'Douyin', 'Kuaishou', 'Xiaohongshu', 'Weibo', 'Xigua Video', 'Mango TV', 'Tencent Video', 'iQIYI', 'Youku', 'Hongguo', 'Vimeo']);
   const reasonOf = (code) => { const r = REASONS[code]; return r ? t(r[0], r[1]) : `${t('Error', 'Lỗi')} ${code || ''}`.trim(); };
-  async function api(path, method = 'GET', body) {
+  async function api(path, method = 'GET', body, signal) {
     const r = await fetch('/api' + path, {
-      method, credentials: 'same-origin', cache: 'no-store',
+      method, signal, credentials: 'same-origin', cache: 'no-store',
       headers: { 'X-ZM': '1', ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -398,7 +420,7 @@
   const AUDIO_EXT = /^(m4a|mp3|ogg|opus|wav|flac|aac)$/i;
   const qualOf = (v) => (v.quality === 'Audio' || AUDIO_SRC.has(v.source) || (v.file && AUDIO_EXT.test(v.file.ext || '')) ? 'Audio' : v.quality);
   const mapJob = (v) => ({
-    id: v.id, srv: true, real: true, title: v.title, src: v.source, scene: v.id, dur: durOf(v.url),
+    id: v.id, srv: true, real: true, interrupted: v.code === 'INTERRUPTED', title: v.title, src: v.source, scene: v.id, dur: durOf(v.url),
     qual: v.file ? `${String(v.file.ext || '').toUpperCase() || 'FILE'} • ${qualOf(v)}` : `${qualOf(v)} • ${v.route}`, thumb: v.thumb || '',
     total: Number(v.total) > 0 ? Number(v.total) : 0, bytes: Number(v.bytes) || 0, speed: Number(v.speed) || 0, state: SRV_STATE[v.state] || 'queue',
     reason: v.state === 'failed' ? reasonOf(v.code) : v.state === 'cancelled' ? t('Cancelled.', 'Đã hủy.') : '',
@@ -622,7 +644,7 @@
   const sw = (act, on, label) => `<button class="switch-btn${on ? ' on' : ''}" data-act="${act}" role="switch" aria-checked="${on}" aria-label="${esc(label)}"><span class="switch-knob"></span></button>`;
   const chk = (act, on, label) => `<button class="chk-btn${on ? ' checked' : ''}" data-act="${act}" role="checkbox" aria-checked="${on}" aria-label="${esc(label)}">${on ? I.icon('Check', '#fff', 12) : ''}</button>`;
   const pageHead = (title, sub, actions = '') => `<div class="page-header"><div><h1 class="page-title">${title}</h1><p class="page-sub">${sub}</p></div><div class="header-actions">${actions}</div></div>`;
-  const VERSION = '0.2.2';
+  const VERSION = '0.3.0';
   const verOf = () => (S.srv && S.srv.version) || VERSION;
   const inApp = () => !!(S.srv && S.srv.app);
   // The app already holds the files, so "Save file" becomes "Show in folder" (hidden where the OS cannot do it).
@@ -1211,7 +1233,9 @@
     }).join('');
     return `<div class="page-stack">
       ${pageHead(t('Downloads', 'Tải xuống'), t('Download videos, audio and playlists from many platforms.', 'Tải video, âm thanh và playlist từ nhiều nền tảng.'),
-        `<button class="btn-outline" data-act="batch">${I.icon('Download', 'currentColor', 15)}<span class="hide-sm">${t('Batch download', 'Tải hàng loạt')}</span></button>`)}
+        `<div class="bulk-line bulk-launch"><button class="btn-outline" data-act="collection">${t('Channel / Playlist','Kênh / Playlist')}</button><button class="btn-outline" aria-label="${t('Batch download','Tải hàng loạt')}" data-act="batch">${I.icon('Download', 'currentColor', 15)}<span>${t('Batch download', 'Tải hàng loạt')}</span></button></div>`)}
+      ${S.jobs.some(j => j.interrupted) ? `<div class="notice-bar"><button class="btn-outline sm" data-act="recover">${t('Restart interrupted downloads','Tải lại các mục bị gián đoạn')} (${S.jobs.filter(j=>j.interrupted).length})</button></div>` : ''}
+      ${bulk.panel()}
       <div class="card pad-sm dl-bar">
         <label class="input-box white dl-url">${I.icon('Link', '#7a8980', 15)}<input id="urlText" data-bind="urlText" value="${esc(S.urlText)}" placeholder="${t('Paste a video, playlist or channel URL…', 'Dán liên kết video, playlist hoặc danh sách liên kết vào đây…')}" aria-label="URL" autocomplete="off"></label>
         <button class="btn-outline" data-act="paste" title="${t('Paste from clipboard', 'Dán từ bộ nhớ tạm')}">${I.icon('ClipboardPaste', 'currentColor', 15)}<span class="hide-sm">${t('Paste', 'Dán')}</span></button>
@@ -1403,7 +1427,7 @@
     const cnt = (p) => S.channels.filter((c) => p === 'all' || c.src === p).length;
     const rows = S.channels.filter((c) => S.wFilter === 'all' || c.src === S.wFilter).map((c, i) => `<div class="table-row fol-grid">
       <div class="fol-chk">${chk('wchk', S.checked.has(c.id), c.name).replace('data-act="wchk"', `data-act="wchk" data-id="${c.id}"`)}</div>${rowNo(i)}
-      <div class="fol-channel"><div class="fol-channel-inner">${I.avatar(c.av, 34)}<div class="fol-channel-text"><div class="truncate" style="font-weight:600">${esc(c.name)}</div><div class="truncate" style="font-size:11.5px;color:var(--muted)">${esc(c.handle)}</div></div></div></div>
+      <div class="fol-channel"><div class="fol-channel-inner">${I.avatar(c.av, 34)}<div class="fol-channel-text"><div class="truncate" style="font-weight:600">${esc(c.name)}</div><div class="truncate" style="font-size:11.5px;color:var(--muted)">${esc(c.handle)}</div>${real && c.url ? `<div class="bulk-line"><button class="follow-action" data-act="followauto" aria-pressed="${!!c.autoDownload}" data-id="${c.id}">${c.autoDownload?t('Auto: On','Tự tải: Bật'):t('Auto: Off','Tự tải: Tắt')}</button><button class="follow-action" data-act="followhistory" data-id="${c.id}">${t('History','Lịch sử')}</button></div>` : ''}</div></div></div>
       <div class="fol-plat hide-sm">${plat(c.src)}</div>
       <div class="fol-cat hide-md"><span class="tag-chip">${esc(t(c.cat[1], c.cat[0]))}</span></div>
       <div class="fol-scan hide-md">${I.icon('Clock', 'currentColor', 12)} ${esc(scanLabel(c))}</div>
@@ -1411,10 +1435,10 @@
       <div class="fol-mode">${real ? `<button class="row-act-btn" data-act="followedit" data-id="${c.id}" aria-label="${t('Edit link', 'Sửa link')}">${I.icon('Link', 'currentColor', 14)}</button> <button class="row-act-btn" data-act="followremove" data-id="${c.id}" aria-label="${t('Unfollow', 'Bỏ theo dõi')}">${I.icon('Trash', 'currentColor', 14)}</button>` : sel('mode-' + c.id, c.mode, MODES.map(([k, l]) => [k, l]))}</div></div>`).join('');
     return `<div class="page-stack">
       ${pageHead(t('Following', 'Theo dõi'), t('Follow favorite channels and detect new content automatically.', 'Theo dõi kênh yêu thích, tự phát hiện nội dung mới.'))}
-      <div class="notice-bar" style="background:var(--subtle-bg)">${I.icon('Info', 'currentColor', 15)} ${isReal() ? (followMemoryOnly ? t('Storage is blocked; changes may not survive reload.', 'Không ghi được bộ nhớ cục bộ; thay đổi có thể mất khi mở lại.') : t('Channels are saved on this device. YouTube channels and playlists scan while the app or tab is visible; the first scan sets the baseline. No automatic downloads.', 'Kênh được lưu trên thiết bị này. Kênh và playlist YouTube được quét khi app hoặc tab đang hiển thị; lần đầu tạo mốc. Không tự tải.')) : t('Preview: scans are simulated. No continuous background monitoring is claimed.', 'Xem thử: lượt quét chỉ mô phỏng. Không cam kết giám sát nền liên tục.')}</div>
+      <div class="notice-bar" style="background:var(--subtle-bg)">${I.icon('Info', 'currentColor', 15)} ${isReal() ? (followMemoryOnly ? t('Storage is blocked; changes may not survive reload.', 'Không ghi được bộ nhớ cục bộ; thay đổi có thể mất khi mở lại.') : t('Scans run while visible. Enable automatic downloads per channel. The first scan sets a baseline.', 'Quét khi app hoặc tab đang hiển thị. Bật tự tải riêng cho từng kênh. Lần quét đầu chỉ tạo mốc.')) : t('Preview: scans are simulated. No continuous background monitoring is claimed.', 'Xem thử: lượt quét chỉ mô phỏng. Không cam kết giám sát nền liên tục.')}</div>
       <div class="split-watchlist" ${real ? 'style="grid-template-columns:minmax(0,1fr)"' : ''}><div class="page-stack">
         <div class="card pad-sm" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><b style="font-size:13px">${t('Auto Sync', 'Tự động đồng bộ (Auto Sync)')}</b>${sw('autosync', S.autoSync, 'Auto Sync')}
-          <span style="color:var(--muted);font-size:12.5px">${t('Frequency', 'Tần suất đồng bộ')}</span>${sel('freq', S.freq, [[5, t('Every 5 min', 'Mỗi 5 phút')], [15, t('Every 15 min', 'Mỗi 15 phút')], [30, t('Every 30 min', 'Mỗi 30 phút')], [60, t('Every hour', 'Mỗi giờ')]])}
+          <span style="color:var(--muted);font-size:12.5px">${t('Frequency', 'Tần suất đồng bộ')}</span>${sel('freq', S.freq, [[5, t('Every 5 min', 'Mỗi 5 phút')], [15, t('Every 15 min', 'Mỗi 15 phút')], [30, t('Every 30 min', 'Mỗi 30 phút')], [60, t('Every hour', 'Mỗi giờ')], [360,t('Every 6 hours','Mỗi 6 giờ')], [1440,t('Daily','Mỗi ngày')]])}
           <span class="topbar-spacer"></span>${real ? `<button class="btn-outline" data-act="followscan" ${!srvOn() || !S.channels.some((c) => scanUrl(c.url)) || followBusy || followManual ? 'disabled' : ''}>${followBusy || followManual ? t('Scanning…', 'Đang quét…') : t('Scan now', 'Quét ngay')}</button>` : ''}<button class="btn-primary" data-act="addch">${I.icon('Plus', '#fff', 15)} ${t('Add channel', 'Thêm kênh')}</button></div>
         <div class="filter-tabs">${plats.map((p) => `<button class="filter-tab${S.wFilter === p ? ' active' : ''}" data-act="wf" data-k="${p}">${p === 'all' ? t('All', 'Tất cả') : p} <span class="badge-pill${S.wFilter === p ? ' active-count' : ''}">${cnt(p)}</span></button>`).join('')}</div>
         <div class="card pad-0"><div class="table-head fol-grid"><div class="fol-chk"></div>${rowNoHead()}<div class="fol-channel">${t('Channel', 'Kênh')}</div><div class="fol-plat hide-sm">${t('Platform', 'Nền tảng')}</div><div class="fol-cat hide-md">${t('Category', 'Danh mục')}</div><div class="fol-scan hide-md">${t('Scan', 'Lịch quét')}</div><div class="fol-new">${t('New', 'Nội dung mới')}</div><div class="fol-mode">${real ? t('Actions', 'Thao tác') : t('Mode', 'Chế độ')}</div></div>${rows}</div></div>
@@ -1634,11 +1658,14 @@
     const keep = a && a.id && root.contains(a) ? { id: a.id, s: a.selectionStart, e: a.selectionEnd } : null;
     const scroll = document.getElementById('main');
     const top = scroll ? scroll.scrollTop : 0;
+    const bulkTop = root.querySelector('.bulk-list')?.scrollTop;
     document.documentElement.lang = lang;
     document.title = `${t(...(PAGES.concat(SYSTEM).find((p) => p[0] === S.page).slice(1, 3)))} · ZM Universal Downloader`;
     root.innerHTML = shell(PAGE_FN[S.page]());
     const m = document.getElementById('main');
     if (m) m.scrollTop = top;
+    const list = root.querySelector('.bulk-list');
+    if (list && bulkTop) list.scrollTop = bulkTop;
     attachSentinel();
     syncBar();
     syncToast();
@@ -1652,7 +1679,7 @@
   /* ---------- actions ---------- */
   const platformOf = (u) => {
     const h = u.hostname.replace(/^www\./, '').toLowerCase();
-    return [['youtube.com', 'YouTube'], ['youtu.be', 'YouTube'], ['tiktok.com', 'TikTok'], ['bilibili.com', 'Bilibili'], ['douyin.com', 'Douyin'], ['vimeo.com', 'Vimeo']].find(([d]) => h === d || h.endsWith('.' + d))?.[1] || h;
+    return [['youtube.com', 'YouTube'], ['youtu.be', 'YouTube'], ['tiktok.com', 'TikTok'], ['bilibili.com', 'Bilibili'], ['douyin.com', 'Douyin'], ['instagram.com', 'Instagram'], ['facebook.com', 'Facebook'], ['vimeo.com', 'Vimeo']].find(([d]) => h === d || h.endsWith('.' + d))?.[1] || h;
   };
   const addJob = (title, src, scene) => {
     S.jobs.push({ id: S.nextId++, title, src, scene, dur: '00:30', qual: 'MP4 • Auto', total: 100 * MB, bytes: 0, speed: 0, state: 'queue' });
@@ -1824,6 +1851,7 @@
   }
   let realQueue = null;
   const resetSession = (keepDiscover, switching = false) => {
+    bulk.reset();
     if (!switching) S.jobs.forEach((j) => j.ctl && j.ctl.abort());
     S.jobs = isReal() ? [] : sampleJobs(); S.nextId = isReal() ? 1 : 7;
     S.channels = isReal() ? loadChannels() : structuredClone(SAMPLE_CHANNELS);
@@ -1848,7 +1876,7 @@
       if (src === 'YouTube' && !key) return t('Use a channel or playlist link, not a video link.', 'Dùng link kênh hoặc playlist, không dùng link video lẻ.');
       if (S.channels.some((x) => x !== c && (youtubeCollection(x.url) || x.url) === url)) return t('Already followed.', 'Đã theo dõi liên kết này.');
       if (c) {
-        if (c.url !== url) Object.assign(c, { url, src, seen: undefined, items: [], scanAt: 0, lastOK: 0, scanError: '', rebased: false });
+        if (c.url !== url) Object.assign(c, { url, src, autoDownload: false, pending: [], seen: undefined, items: [], scanAt: 0, lastOK: 0, scanError: '', rebased: false });
         c.handle = u.hostname;
       } else {
         if (S.channels.length >= 60) return t('Following is limited to 60 channels.', 'Tối đa 60 kênh theo dõi.');
@@ -1868,7 +1896,28 @@
       ${d.error ? `<div role="alert" style="color:var(--danger);font-size:12px;margin-top:8px">${esc(d.error)}</div>` : ''}
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn-outline" data-act="dlgcancel">${t('Cancel', 'Hủy')}</button><button class="btn-primary${d.danger ? ' danger' : ''}" id="dlgOk" data-act="dlgok">${esc(d.ok || 'OK')}</button></div></div></div>`;
   };
+  const bulk = window.ZMBulk({ S, root, t, esc, render, api, srvOn, apiPayload, youtubeCollection, youtubeVideo,
+    followURL, platformOf, qualityOf, reasonOf, syncJobs, fmtDur, toast });
   const A = {
+    ...bulk.actions,
+    recover: async el => {
+      el.disabled = true;
+      await pool(S.jobs.filter(j => j.interrupted), j => jobCtl(j,'retry'));
+      await syncJobs();
+    },
+    followhistory: el => {
+      const c = S.channels.find(x => x.id === el.dataset.id);
+      if (c?.url) { bulk.open('collection',c.url); location.hash = 'downloads'; }
+    },
+    followauto: el => {
+      const c = S.channels.find(x => x.id === el.dataset.id);
+      if (!c) return;
+      c.scanGeneration = (c.scanGeneration || 0) + 1;
+      c.autoDownload = !c.autoDownload;
+      c.pending = [];
+      if (c.autoDownload) { c.seen = undefined; c.scanAt = 0; }
+      saveFollowing(); render(); void scanFollowing();
+    },
     analyze: inspectLinks,
     closemedia: () => { analysis = null; render(); },
     pickmedia: () => pickMedia(false),
@@ -1877,6 +1926,9 @@
       const { urls: parts, invalid } = linkInput(S.urlText);
       analysis = null;
       if (!parts.length) { S.err = t('Enter a valid URL.', 'Nhập một URL hợp lệ.'); return render(); }
+      if (srvOn() && parts.length === 1 && youtubeCollection(parts[0]) && !youtubeVideo(parts[0])) {
+        bulk.open('collection', youtubeCollection(parts[0])); return bulk.actions.bulkscan();
+      }
       if (srvOn()) { S.err = ''; addServer(parts, null, null, invalid).then((n) => { render(); if (n) toast(t('Added to the download queue.', 'Đã thêm vào hàng đợi tải xuống.'), 'ok'); }); return; }
       const errs = [];
       let added = 0;
@@ -1939,7 +1991,6 @@
     reconnect: () => connect(),
     dmore: () => discoverSearch(true),
     cmore: (el) => { const c = chunks[el.dataset.k]; if (c) { c.n += CHUNK; render(); } }, // manual fallback without IntersectionObserver
-    batch: () => { const i = document.getElementById('urlText'); if (i) i.focus(); toast(t('Paste multiple links separated by spaces, lines, commas or semicolons.', 'Các link có thể cách nhau bằng khoảng trắng, xuống dòng, dấu phẩy hoặc chấm phẩy rồi bấm Tải xuống.')); },
     rank: (el) => { S.dRank = el.dataset.k; selReset(); render(); saveDiscover(); },
     view: (el) => { S.dView = el.dataset.k; selReset(); render(); saveDiscover(); },
     dclear: () => { clearDiscover(); selReset(); render(); const i = document.getElementById('dq'); if (i) i.focus(); },
@@ -2200,7 +2251,7 @@
   document.addEventListener('paste', (ev) => {
     const el = ev.target;
     const editable = el.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"])');
-    const instant = S.page === 'downloads' && S.set.pasteDownload && !S.dlg && (!editable || el.id === 'urlText');
+    const instant = S.page === 'downloads' && !root.querySelector('.bulk') && S.set.pasteDownload && !S.dlg && (!editable || el.id === 'urlText');
     if (!instant && !['urlText','dq','dlgInput','gq'].includes(el.id)) return;
     const plain = ev.clipboardData?.getData('text/plain');
     const text = plain && linkInput(plain).urls.length ? plain : ev.clipboardData?.getData('text/html') || plain;

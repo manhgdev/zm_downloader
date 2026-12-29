@@ -3,6 +3,7 @@
 //! embedded by the desktop/mobile shell.
 mod api;
 mod clipboard;
+mod collection_export;
 pub mod config;
 mod jobs;
 mod reveal;
@@ -76,6 +77,7 @@ pub fn router_with_files(cfg: config::Config) -> (Router, NativeFiles) {
         .route("/clipboard", get(api::clipboard))
         .route("/jobs/{id}/{action}", post(api::act))
         .route("/analyze", post(api::analyze))
+        .route("/collections", post(api::collection))
         .route("/discover", post(api::discover))
         .route("/provider/test", post(api::provider_test))
         .route("/proxy/test", post(api::proxy_test))

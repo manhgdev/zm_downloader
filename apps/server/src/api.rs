@@ -320,6 +320,7 @@ pub struct Create {
     /// Titles the caller already knows (Discover results), one per entry of `urls` (by index);
     /// missing or empty entries are looked up by the server.
     titles: Vec<String>,
+    export: Option<crate::collection_export::Export>,
     quality: String,
     route: String,
     #[serde(flatten)]
@@ -333,6 +334,13 @@ pub async fn create(
 ) -> Response {
     if body.urls.is_empty() || body.urls.len() > 20 {
         return err(StatusCode::BAD_REQUEST, "URL");
+    }
+    if body
+        .export
+        .as_ref()
+        .is_some_and(|e| e.channel.len() > 1024 || e.template.len() > 512)
+    {
+        return err(StatusCode::BAD_REQUEST, "LIMIT");
     }
     let quality = QUALITY
         .iter()
@@ -352,10 +360,11 @@ pub async fn create(
         });
         match checked {
             Ok(url) => jobs.push(view(
-                &store.create(
+                &store.create_in_batch(
                     &c.sid,
                     c.ip,
                     NewJob {
+                        export: body.export.as_ref().filter(|_| store.cfg.local).cloned(),
                         url: url.clone(),
                         quality,
                         route,
@@ -377,6 +386,9 @@ pub async fn create(
             )),
             Err(code) => errors.push(json!({ "url": raw, "code": code })),
         }
+    }
+    if !jobs.is_empty() {
+        store.persist();
     }
     let status = if jobs.is_empty() {
         StatusCode::UNPROCESSABLE_ENTITY
@@ -795,6 +807,42 @@ pub async fn analyze(
         return err(StatusCode::TOO_MANY_REQUESTS, code);
     }
     inspect(&store, &body.api, &body.url).await
+}
+
+#[derive(Deserialize)]
+pub struct Collection {
+    url: String,
+    limit: usize,
+    #[serde(flatten)]
+    api: Api,
+}
+
+pub async fn collection(
+    State(store): State<Shared>,
+    axum::Extension(c): axum::Extension<Client>,
+    Json(body): Json<Collection>,
+) -> Response {
+    if let Err(code) = store.admit_search(c.ip) {
+        return err(StatusCode::TOO_MANY_REQUESTS, code);
+    }
+    let url = match input_url(&body.url) {
+        Ok(u) => u,
+        Err(code) => return err(StatusCode::UNPROCESSABLE_ENTITY, code),
+    };
+    let proxy = match proxy(&store, &body.api) {
+        Ok(p) => p,
+        Err(code) => return err(StatusCode::BAD_REQUEST, code),
+    };
+    let scan = discovery::collection(url, body.limit);
+    let work = net::with_proxy(proxy, auth::with_auth(store.auth_cookies(), scan));
+    match tokio::time::timeout(std::time::Duration::from_secs(50), work).await {
+        Ok(Ok((title, hits))) => Json(json!({
+            "title": title, "items": hits.iter().map(hit).collect::<Vec<_>>(), "partial": true
+        }))
+        .into_response(),
+        Ok(Err(code)) => err(StatusCode::UNPROCESSABLE_ENTITY, code),
+        Err(_) => err(StatusCode::GATEWAY_TIMEOUT, "TIMEOUT"),
+    }
 }
 
 pub async fn discover(
