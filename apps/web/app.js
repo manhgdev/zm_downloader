@@ -644,7 +644,7 @@
   const sw = (act, on, label) => `<button class="switch-btn${on ? ' on' : ''}" data-act="${act}" role="switch" aria-checked="${on}" aria-label="${esc(label)}"><span class="switch-knob"></span></button>`;
   const chk = (act, on, label) => `<button class="chk-btn${on ? ' checked' : ''}" data-act="${act}" role="checkbox" aria-checked="${on}" aria-label="${esc(label)}">${on ? I.icon('Check', '#fff', 12) : ''}</button>`;
   const pageHead = (title, sub, actions = '') => `<div class="page-header"><div><h1 class="page-title">${title}</h1><p class="page-sub">${sub}</p></div><div class="header-actions">${actions}</div></div>`;
-  const VERSION = '0.3.0';
+  const VERSION = '0.3.1';
   const verOf = () => (S.srv && S.srv.version) || VERSION;
   const inApp = () => !!(S.srv && S.srv.app);
   // The app already holds the files, so "Save file" becomes "Show in folder" (hidden where the OS cannot do it).
