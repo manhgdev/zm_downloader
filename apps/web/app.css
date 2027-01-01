@@ -1829,6 +1829,7 @@ a.btn-soft {
   .player { padding: 12px; }
   .player-stage video { max-height: 56vh; }
   .player-foot > * { flex: 1; justify-content: center; text-align: center; }
+  .player-foot > [data-pl="close"] { order: -1; flex-basis: 100%; }
 }
 
 /* Infinite scroll: sentinel, spinner row, inline retry and end marker under long lists */

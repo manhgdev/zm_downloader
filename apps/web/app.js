@@ -676,7 +676,9 @@
       const selected = S.page === 'library'
         ? picked(S.lib, (x) => x.id).map((x) => x.jid)
         : picked(S.jobs, jobKey).map((x) => x.id);
-      const ids = selected.includes(id) ? selected.filter((n) => S.jobs.some((j) => j.id === n && j.state === 'done')) : [id];
+      const ids = selected.includes(id)
+        ? [id, ...selected.filter((n) => n !== id && S.jobs.some((j) => j.id === n && j.state === 'done'))]
+        : [id];
       nativeInvoke('native_drag', { ids }).catch(() => toast(t('Could not drag this file. Check that it still exists.', 'Không kéo được tệp. Hãy kiểm tra tệp còn tồn tại.'), 'err'));
       return;
     }
@@ -1793,12 +1795,11 @@
       <div class="player-head"><div style="min-width:0;flex:1"><h2 id="plTitle" class="truncate" title="${esc(it.title)}">${esc(it.title)}</h2>${plat(it.src)}</div><button class="row-act-btn" data-pl="close" aria-label="${t('Close', 'Đóng')} (Esc)" title="${t('Close', 'Đóng')} (Esc)">${I.icon('Close', 'currentColor', 13)}</button></div>
       <div class="player-stage ${it.kind}"><div class="player-cover">${it.kind === 'audio' ? (it.thumb ? `<img src="${esc(it.thumb)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : '') + I.icon('Music', '#7a8980', 44) : ''}</div></div>
       <div class="player-msg" role="alert" hidden>${app ? (canReveal() ? t(`This viewer cannot play ${String(it.ext).toUpperCase()} files. Open the folder, or use your default player.`, `Không phát được tệp ${String(it.ext).toUpperCase()} tại đây. Hãy mở thư mục hoặc mở bằng trình phát mặc định.`) : t(`This viewer cannot play ${String(it.ext).toUpperCase()} files.`, `Không phát được tệp ${String(it.ext).toUpperCase()} tại đây.`)) : t(`This browser cannot play ${String(it.ext).toUpperCase()} files. Save the file and open it in a media player.`, `Trình duyệt này không phát được tệp ${String(it.ext).toUpperCase()}. Hãy lưu tệp rồi mở bằng trình phát khác.`)}</div>
-      <div class="player-foot">${it.sourceUrl ? `<button class="btn-primary" data-pl="compatible" hidden>${t('Download a compatible copy', 'Tải lại bản tương thích')}</button>` : ''}${app ? (canReveal() ? `<button class="btn-outline" data-pl="open">${I.icon('Play', 'currentColor', 13)} ${t('Open with default player', 'Mở bằng trình phát mặc định')}</button><button class="btn-soft" data-pl="reveal">${I.icon('Folder', 'currentColor', 13)} ${REVEAL_LBL()}</button>` : '') : `<a class="btn-soft" data-pl="save" href="${esc(it.save)}" download="${esc(it.name || it.title)}">${I.icon('Download', 'currentColor', 13)} ${t('Save file', 'Lưu tệp')}</a>`}<button class="btn-outline" data-pl="close">${t('Close', 'Đóng')}</button></div></div>`;
+      <div class="player-foot">${app ? (canReveal() ? `<button class="btn-outline" data-pl="open">${I.icon('Play', 'currentColor', 13)} ${t('Open with default player', 'Mở bằng trình phát')}</button><button class="btn-soft" data-pl="reveal">${I.icon('Folder', 'currentColor', 13)} ${REVEAL_LBL()}</button>` : '') : `<a class="btn-soft" data-pl="save" href="${esc(it.save)}" download="${esc(it.name || it.title)}">${I.icon('Download', 'currentColor', 13)} ${t('Save file', 'Lưu tệp')}</a>`}<button class="btn-outline" data-pl="close">${t('Close', 'Đóng')}</button></div></div>`;
     const stage = el.querySelector('.player-stage'), msg = el.querySelector('.player-msg');
     const fail = () => {
       clearTimeout(playerTimer);
       media.pause(); media.hidden = true; msg.hidden = false;
-      const retry = el.querySelector('[data-pl="compatible"]'); if (retry) retry.hidden = false;
     };
     const iphone = S.srv?.os === 'ios' || /iPhone|iPad|iPod/.test(navigator.userAgent);
     if (iphone && it.jid && /^(mp4|m4v|webm|mov|mkv)$/.test(it.ext)) {
@@ -1806,7 +1807,7 @@
         if (!el.isConnected || player?.el !== el) return;
         const types = { av1: 'video/mp4; codecs="av01.0.08M.08"', vp9: 'video/webm; codecs="vp09.00.10.08"', vp8: 'video/webm; codecs="vp8"', vorbis: 'audio/ogg; codecs="vorbis"' };
         if ((info.codecs || []).some((c) => types[c] && !media.canPlayType(types[c]))) {
-          msg.textContent = t('This file uses a codec that may not play on this iPhone. Download a compatible H.264/AAC copy.', 'Tệp dùng codec có thể không phát được trên iPhone này. Hãy tải lại bản H.264/AAC tương thích.');
+          msg.textContent = t('This file uses a codec that may not play on this iPhone.', 'Tệp dùng codec có thể không phát được trên iPhone này.');
           fail();
         }
       }).catch(() => {});
@@ -1831,11 +1832,6 @@
     };
     el.addEventListener('click', (ev) => {
       if (ev.target === el || ev.target.closest('[data-pl="close"]')) return closePlayer();
-      if (ev.target.closest('[data-pl="compatible"]')) {
-        closePlayer();
-        void addServer([it.sourceUrl], 'Native').then((n) => { if (n) toast(t('Compatible copy queued.', 'Đã thêm bản tương thích vào hàng đợi.'), 'ok'); });
-        return;
-      }
       const b = ev.target.closest('[data-pl="reveal"],[data-pl="open"]');
       if (b) showInFolder(`/jobs/${it.jid}/${b.dataset.pl}`, b.dataset.pl);
     });

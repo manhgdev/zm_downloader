@@ -2,7 +2,7 @@
 window.ZMBulk = ({ S, root, t, esc, render, api, srvOn, apiPayload, youtubeCollection, youtubeVideo,
   followURL, platformOf, qualityOf, reasonOf, syncJobs, fmtDur, toast }) => {
   const cache = 'zm.bulk.v1';
-  const fresh = () => ({ mode: '', text: '', rows: [], title: '', limit: 1000, skip: true, order: 'source', kind: '', quality: '', page: 0, note: '', template: '{title}', channel: '' });
+  const fresh = () => ({ mode: '', text: '', rows: [], title: '', limit: 1000, skip: true, order: 'source', kind: '', quality: '', page: 0, note: '', template: '{title}', channel: '', organize: false });
   let b = fresh(), controller, sending = false, optionsOpen = false;
   const key = raw => {
     const yt = youtubeVideo(raw);
@@ -33,12 +33,12 @@ window.ZMBulk = ({ S, root, t, esc, render, api, srvOn, apiPayload, youtubeColle
     controller?.abort(); controller = null;
     if (mode !== b.mode || url) {
       optionsOpen = false;
-      b = { ...fresh(), mode, text: url || S.urlText };
+      b = { ...fresh(), mode, organize: mode === 'collection', text: url || S.urlText };
       if (mode && !b.text && srvOn()) {
         try {
           const saved = JSON.parse(localStorage.getItem(cache));
           if (saved?.mode === mode && Array.isArray(saved.rows) && saved.rows.every((x,i) => x && x.index === i && followURL(x.url))) {
-            b = { ...fresh(), ...saved, page: 0, note: t('Restored preview · results may be partial', 'Đã khôi phục danh sách · có thể chưa đầy đủ') };
+            b = { ...fresh(), ...saved, organize: saved.organize ?? mode === 'collection', page: 0, note: t('Restored preview · results may be partial', 'Đã khôi phục danh sách · có thể chưa đầy đủ') };
           }
         } catch { /* ignore damaged snapshots */ }
       }
@@ -200,7 +200,7 @@ window.ZMBulk = ({ S, root, t, esc, render, api, srvOn, apiPayload, youtubeColle
         <label><input type="checkbox" data-bulk="skip" ${b.skip?'checked':''}> ${t('Skip queued and completed','Bỏ qua mục đang tải và đã tải')}</label>
       </div>
       ${S.srv?.app?`<div class="bulk-line bulk-storage">
-      <label><input type="checkbox" data-bulk="organize" ${b.organize?'checked':''}> ${t('Keep separate exports in Collections','Giữ bản xuất riêng trong Collections')}</label>
+      <label><input type="checkbox" data-bulk="organize" ${b.organize?'checked':''}> ${t('Save in a subfolder (Collections)','Lưu vào thư mục riêng (Collections)')}</label>
       ${b.organize?`${input('channel',t('Folder (default: channel)','Thư mục (mặc định tên kênh)'),'text')}
       ${input('template',t('Name','Tên')+' · {title} {channel} {source}','text')}
       ${[['metadata','JSON'],['thumbnail',t('Thumbnail','Ảnh bìa')],['subtitle','Bilibili SRT']].map(([k,l])=>`<label><input type="checkbox" data-bulk="${k}" ${b[k]?'checked':''}>${l}</label>`).join('')}`:''}</div>`:''}

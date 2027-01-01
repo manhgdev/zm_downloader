@@ -49,6 +49,18 @@ impl NativeFiles {
             })
             .collect()
     }
+
+    pub fn thumb_path(&self, id: usize) -> Option<std::path::PathBuf> {
+        if !self.0.cfg.local {
+            return None;
+        }
+        let v = self.0.get("local", id)?;
+        if v.job.state != zm_core::State::Done {
+            return None;
+        }
+        let path = jobs::thumb_file(&self.0.cfg.data_dir, id)?;
+        reveal::inside(&self.0.cfg.data_dir, &path).filter(|p| p.is_file())
+    }
 }
 
 /// Builds the app router and a handle that resolves job IDs to finished local files.

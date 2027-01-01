@@ -69,13 +69,12 @@ async fn thumbnail(url: &str, path: &Path) -> Option<()> {
 }
 
 impl Export {
-    pub async fn write(
+    pub fn target(
         &self,
         base: &Path,
         file: &Path,
         job: &zm_core::Job,
-        thumb: Option<&str>,
-    ) -> io::Result<()> {
+    ) -> io::Result<(PathBuf, String)> {
         let dir = directory(
             base,
             &[
@@ -104,23 +103,29 @@ impl Export {
                 .replace("{title}", &job.title),
             150,
         );
-        let target = dir.join(format!("{stem}_{}.{}", job.id, ext));
-        // An export is a separate directory entry which survives removal of the library job.
-        std::fs::hard_link(file, &target)?;
+        Ok((dir, format!("{stem}_{}.{}", job.id, ext)))
+    }
+
+    pub async fn write_sidecars(
+        &self,
+        target: &Path,
+        job: &zm_core::Job,
+        thumb: Option<&str>,
+    ) -> io::Result<()> {
         if self.metadata {
             let json = serde_json::json!({"id":job.id,"title":job.title,"platform":job.source,"channel":self.channel,"quality":job.quality});
-            sidecar(&target, "json", json.to_string().as_bytes())?;
+            sidecar(target, "json", json.to_string().as_bytes())?;
         }
         if self.thumbnail
             && let Some(url) = thumb
         {
-            let _ = thumbnail(url, &target).await;
+            let _ = thumbnail(url, target).await;
         }
         if self.subtitle
             && job.source == "Bilibili"
             && let Ok(text) = zm_engine::discovery::bilibili_subtitle(&job.url).await
         {
-            sidecar(&target, "srt", text.as_bytes())?;
+            sidecar(target, "srt", text.as_bytes())?;
         }
         Ok(())
     }

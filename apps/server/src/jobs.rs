@@ -303,6 +303,7 @@ fn load(cfg: &Config) -> (HashMap<usize, Entry>, usize) {
         .map(|e| (e.job.id, e))
         .collect();
     // Half-written files of transfers that never finished are of no use.
+    let _ = std::fs::remove_dir_all(cfg.data_dir.join(".tmp"));
     for e in jobs.values().filter(|e| e.job.state != State::Done) {
         let _ = std::fs::remove_dir_all(cfg.data_dir.join(e.job.id.to_string()));
     }
@@ -425,10 +426,140 @@ fn adopt(id: usize, dir: &std::path::Path) -> Option<Entry> {
     })
 }
 
+fn unique_path(dir: &std::path::Path, file_name: &str) -> PathBuf {
+    let candidate = dir.join(file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let p = std::path::Path::new(file_name);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("media");
+    let ext = p.extension().and_then(|e| e.to_str());
+    for n in 2..=10_000u32 {
+        let name = match ext {
+            Some(ext) if !ext.is_empty() => format!("{stem} ({n}).{ext}"),
+            _ => format!("{stem} ({n})"),
+        };
+        let next = dir.join(name);
+        if !next.exists() {
+            return next;
+        }
+    }
+    dir.join(format!("{stem}-{}", now()))
+}
+
+/// Moves a finished staged file into its final folder without overwriting existing files.
+fn place_file(
+    src: &std::path::Path,
+    dir: &std::path::Path,
+    preferred: Option<&str>,
+) -> std::io::Result<PathBuf> {
+    static PLACE: Mutex<()> = Mutex::new(());
+    let _guard = PLACE.lock().unwrap_or_else(|e| e.into_inner());
+    std::fs::create_dir_all(dir)?;
+    let fallback = src
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or(std::io::ErrorKind::InvalidInput)?;
+    let dest = unique_path(dir, preferred.unwrap_or(fallback));
+    std::fs::rename(src, &dest)?;
+    Ok(dest)
+}
+
+const THUMBS: &str = ".thumbs";
+const THUMB_EXTS: [&str; 4] = ["jpg", "png", "webp", "gif"];
+
+/// Returns the cached local thumbnail path for `id` when present.
+pub(crate) fn thumb_file(data_dir: &std::path::Path, id: usize) -> Option<PathBuf> {
+    let dir = data_dir.join(THUMBS);
+    THUMB_EXTS
+        .iter()
+        .map(|ext| dir.join(format!("{id}.{ext}")))
+        .find(|p| p.is_file())
+}
+
+fn remove_thumbs(data_dir: &std::path::Path, id: usize) {
+    let dir = data_dir.join(THUMBS);
+    for ext in THUMB_EXTS {
+        let _ = std::fs::remove_file(dir.join(format!("{id}.{ext}")));
+    }
+}
+
+/// Fetches and caches a job's thumbnail image in the background for native drag previews.
+fn cache_thumb(data_dir: PathBuf, id: usize, raw_url: String, proxy: Option<Proxy>) {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    if thumb_file(&data_dir, id).is_some() {
+        return;
+    }
+    handle.spawn(async move {
+        static THUMB_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+        let Ok(_permit) = THUMB_SLOTS.acquire().await else {
+            return;
+        };
+        if thumb_file(&data_dir, id).is_some() {
+            return;
+        }
+        let Ok(url) = url::Url::parse(&raw_url) else {
+            return;
+        };
+        if net::validate(&url).is_err() {
+            return;
+        }
+        let fetched = net::with_proxy(proxy, async move {
+            let (res, _) = net::public_get(&url).await?;
+            net::body(res, 5 * 1024 * 1024).await
+        });
+        let Ok(Ok(bytes)) = tokio::time::timeout(Duration::from_secs(15), fetched).await else {
+            return;
+        };
+        let Ok(ext) = zm_engine::media::extension(&bytes, "", "") else {
+            return;
+        };
+        if !THUMB_EXTS.contains(&ext) {
+            return;
+        }
+        let dir = data_dir.join(THUMBS);
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let tmp = dir.join(format!("{id}.{ext}.tmp"));
+        let dst = dir.join(format!("{id}.{ext}"));
+        if std::fs::write(&tmp, &bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, &dst);
+        }
+    });
+}
+
+/// Removes a job's managed file and any legacy `<id>/` folder inside `data_dir`.
+fn cleanup_files(
+    data_dir: &std::path::Path,
+    id: usize,
+    file: Option<&std::path::Path>,
+    keep_export: bool,
+) {
+    remove_thumbs(data_dir, id);
+    if !keep_export
+        && let Some(path) = file
+        && let Some(real) = crate::reveal::inside(data_dir, path)
+        && real.is_file()
+    {
+        let _ = std::fs::remove_file(real);
+    }
+    let _ = std::fs::remove_dir_all(data_dir.join(id.to_string()));
+}
+
 impl Store {
     pub fn new(cfg: Config) -> Arc<Self> {
         let _ = std::fs::create_dir_all(&cfg.data_dir);
         let (jobs, next) = load(&cfg);
+        if cfg.local {
+            for e in jobs.values().filter(|e| e.job.state == State::Done) {
+                if let Some(url) = &e.thumb {
+                    cache_thumb(cfg.data_dir.clone(), e.job.id, url.clone(), None);
+                }
+            }
+        }
         let cookies = cfg.local.then(|| auth::Store::load(&cfg.data_dir));
         Arc::new(Self {
             cfg,
@@ -908,7 +1039,14 @@ impl Store {
                 e.export.clone(),
             )
         };
-        let dir = self.cfg.data_dir.join(id.to_string()).join(run.to_string());
+        // Local mode stages temp files in `.tmp/<id>-<run>` and publishes finished files flat
+        // into `data_dir` (or `Collections/<source>/<channel>` for channel/playlist downloads).
+        // Shared servers keep each job isolated under `<id>/<run>`.
+        let dir = if self.cfg.local {
+            self.cfg.data_dir.join(".tmp").join(format!("{id}-{run}"))
+        } else {
+            self.cfg.data_dir.join(id.to_string()).join(run.to_string())
+        };
         if std::fs::create_dir_all(&dir).is_err() {
             self.update(id, run, |e| {
                 e.job.state = State::Failed("IO");
@@ -920,6 +1058,7 @@ impl Store {
         let use_api = job.route == zm_core::source::Route::Auto || job.route.can_use_api(&job.url);
         let mut export_job = job.clone();
         let export_proxy = proxy.clone();
+        let thumb_proxy = proxy.clone();
         let auth = self.auth_cookies();
         let transfer = auth::with_auth(
             auth,
@@ -961,38 +1100,68 @@ impl Store {
                 }
             }
         };
-        if self.cfg.local
-            && let (Some(export), Ok(path)) = (export, &outcome)
-        {
-            if let Some(e) = self.lock().jobs.get(&id) {
-                export_job.title.clone_from(&e.job.title);
+        let outcome = if self.cfg.local {
+            let final_outcome = match outcome {
+                Ok(staged) => {
+                    let placed = if let Some(export) = export {
+                        if let Some(e) = self.lock().jobs.get(&id) {
+                            export_job.title.clone_from(&e.job.title);
+                        }
+                        let moved = export
+                            .target(&self.cfg.data_dir, &staged, &export_job)
+                            .and_then(|(folder, name)| place_file(&staged, &folder, Some(&name)));
+                        match moved {
+                            Ok(dest) => {
+                                let work = export.write_sidecars(
+                                    &dest,
+                                    &export_job,
+                                    thumb.as_ref().map(|u| u.as_str()),
+                                );
+                                if !matches!(
+                                    tokio::time::timeout(
+                                        Duration::from_secs(20),
+                                        net::with_proxy(export_proxy, work),
+                                    )
+                                    .await,
+                                    Ok(Ok(()))
+                                ) {
+                                    tracing::warn!(
+                                        id,
+                                        "collection export incomplete, keeping downloaded file"
+                                    );
+                                }
+                                Ok(dest)
+                            }
+                            Err(_) => {
+                                tracing::warn!(
+                                    id,
+                                    "collection folder unavailable, saving in downloads folder"
+                                );
+                                place_file(&staged, &self.cfg.data_dir, None)
+                            }
+                        }
+                    } else {
+                        place_file(&staged, &self.cfg.data_dir, None)
+                    };
+                    placed.map_err(|_| "IO")
+                }
+                Err(code) => Err(code),
+            };
+            let _ = std::fs::remove_dir_all(&dir);
+            final_outcome
+        } else {
+            if outcome.is_err() {
+                let _ = std::fs::remove_dir_all(&dir);
             }
-            let work = export.write(
-                &self.cfg.data_dir,
-                path,
-                &export_job,
-                thumb.as_ref().map(|u| u.as_str()),
-            );
-            if !matches!(
-                tokio::time::timeout(Duration::from_secs(20), net::with_proxy(export_proxy, work))
-                    .await,
-                Ok(Ok(()))
-            ) {
-                tracing::warn!(
-                    id,
-                    "collection export incomplete, keeping original library file"
-                );
-            }
-        }
+            outcome
+        };
         let size = outcome
             .as_ref()
             .ok()
             .and_then(|p| std::fs::metadata(p).ok())
             .map(|m| m.len());
         let cancelled = matches!(outcome, Err("CANCEL"));
-        if outcome.is_err() {
-            let _ = std::fs::remove_dir_all(&dir);
-        }
+        let mut cached_thumb: Option<String> = None;
         self.update(id, run, |e| {
             e.finished = Some(Instant::now());
             e.job.speed = 0;
@@ -1003,6 +1172,7 @@ impl Store {
                     e.job.total = size.or(e.job.total);
                     e.file = Some(path.clone());
                     e.thumb = thumb.map(|u| u.to_string()).or_else(|| e.thumb.take());
+                    cached_thumb.clone_from(&e.thumb);
                     e.settle_title(path.file_stem().and_then(|s| s.to_str()));
                     e.provider = None;
                     e.proxy = None; // credentials do not outlive the transfer
@@ -1012,6 +1182,11 @@ impl Store {
                 Err(code) => e.job.state = State::Failed(refine(code, &e.job.source)),
             }
         });
+        if self.cfg.local
+            && let Some(url) = cached_thumb
+        {
+            cache_thumb(self.cfg.data_dir.clone(), id, url, thumb_proxy);
+        }
     }
 
     /// Pause / resume / cancel. Returns false when the job is unknown or the
@@ -1058,15 +1233,22 @@ impl Store {
     }
     /// Cancel, forget and delete the file of a job.
     pub fn remove(&self, owner: &str, id: usize) -> bool {
-        let mut g = self.lock();
-        if !g.jobs.get(&id).is_some_and(|e| e.owner == owner) {
-            return false;
-        }
-        if let Some(e) = g.jobs.remove(&id) {
+        let removed = {
+            let mut g = self.lock();
+            if !g.jobs.get(&id).is_some_and(|e| e.owner == owner) {
+                return false;
+            }
+            g.jobs.remove(&id)
+        };
+        if let Some(e) = removed {
             let _ = e.ctl.send(Control::Cancel);
+            cleanup_files(
+                &self.cfg.data_dir,
+                id,
+                e.file.as_deref(),
+                e.export.is_some(),
+            );
         }
-        drop(g);
-        let _ = std::fs::remove_dir_all(self.cfg.data_dir.join(id.to_string()));
         self.persist();
         true
     }
@@ -1080,7 +1262,7 @@ impl Store {
             g.jobs.retain(|id, e| {
                 let keep = ttl.is_none_or(|ttl| e.finished.is_none_or(|f| f.elapsed() < ttl));
                 if !keep {
-                    gone.push(*id);
+                    gone.push((*id, e.file.clone(), e.export.is_some()));
                 }
                 keep
             });
@@ -1093,8 +1275,8 @@ impl Store {
                     .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
             });
         }
-        for id in &gone {
-            let _ = std::fs::remove_dir_all(self.cfg.data_dir.join(id.to_string()));
+        for (id, file, keep_export) in &gone {
+            cleanup_files(&self.cfg.data_dir, *id, file.as_deref(), *keep_export);
         }
         if !gone.is_empty() {
             self.persist();
@@ -1630,6 +1812,34 @@ mod tests {
         assert_eq!(s.admit("b", ip, &u(2)), Err("DISK"));
         assert!(s.remove("a", id));
         assert_eq!(s.admit("b", ip, &u(2)), Ok(()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn flat_local_files_dedupe_and_delete_safely() {
+        let dir = scratch("flat-local");
+        let stage = dir.join(".tmp").join("1-1");
+        std::fs::create_dir_all(&stage).unwrap();
+        let src1 = stage.join("ZM-clip-1080p-abcdef0123.mp4");
+        let src2 = stage.join("ZM-clip-1080p-abcdef0123.mp4");
+        std::fs::write(&src1, b"first").unwrap();
+        let first = place_file(&src1, &dir, None).unwrap();
+        assert_eq!(first, dir.join("ZM-clip-1080p-abcdef0123.mp4"));
+        std::fs::write(&src2, b"second").unwrap();
+        let second = place_file(&src2, &dir, None).unwrap();
+        assert_eq!(second, dir.join("ZM-clip-1080p-abcdef0123 (2).mp4"));
+        assert!(first.is_file() && second.is_file());
+        // Leftover `.tmp` is cleaned on startup.
+        let mut c = Config::local(PathBuf::from("."), dir.clone());
+        c.data_dir = dir.clone();
+        let _s = Store::new(c);
+        assert!(!dir.join(".tmp").exists());
+        // Deleting one flat file leaves the sibling untouched; keep_export preserves the file.
+        cleanup_files(&dir, 1, Some(&first), false);
+        assert!(!first.exists());
+        assert!(second.is_file());
+        cleanup_files(&dir, 2, Some(&second), true);
+        assert!(second.is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
